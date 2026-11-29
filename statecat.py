@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.13.0: one living project state, readable by any agent in one read.
+"""StateCat v1.13.1: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -4271,12 +4271,22 @@ STAMPS = os.path.join(".statecat", "verifications.jsonl")
 LEDGER_STATES = ("exists", "served", "published", "verified")
 
 
+def clean_agent_name(value):
+    """An agent name is written into STATE-ARCHIVE.md (ended by
+    silence) and into local logs, so it must never carry a line break
+    or other control character that could forge file structure, the
+    same hole as a multiline project name (SC-01)."""
+    cleaned = "".join("?" if (ord(char) < 32 or ord(char) == 127 or char in "\u0085\u2028\u2029") else char
+                      for char in value)
+    return cleaned.strip()[:100]
+
+
 def agent_id():
     """Who is acting: STATECAT_AGENT, else STATECAT_READER, else unknown."""
     for name in ("STATECAT_AGENT", "STATECAT_READER"):
-        value = os.environ.get(name, "").strip()
+        value = clean_agent_name(os.environ.get(name, ""))
         if value:
-            return value[:100]
+            return value
     return "unknown"
 
 
@@ -4437,7 +4447,11 @@ def git_head_files(directory):
     if shutil.which("git") is None:
         return None, "git not found"
     def git(*args, text=True):
-        return subprocess.run(["git", "-C", directory] + list(args), capture_output=True, text=text)
+        # Read-only plumbing, no shell, no prompts, and no fsmonitor
+        # hook: a repository's own config must not run anything here.
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", directory] + list(args),
+                              capture_output=True, text=text, env=env, stdin=subprocess.DEVNULL)
     top = git("rev-parse", "--show-toplevel")
     if top.returncode != 0:
         return None, "not a git repo"
@@ -5414,7 +5428,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.13.0: one living project state, readable by any agent "
+            "StateCat v1.13.1: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )

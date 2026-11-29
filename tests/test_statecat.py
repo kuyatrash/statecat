@@ -1143,6 +1143,22 @@ class StateCatTest(unittest.TestCase):
         lock.__enter__()
         return lock
 
+    def test_sc05_read_only_commands_wait_for_the_project_lock(self):
+        # A reader between the two writes of a two-file command would
+        # see the same ID in both files, so readers take the lock too.
+        self.init_project()
+        run_cli(self.dir, "add", "Open", "One")
+        lock = self._hold_lock()
+        try:
+            env = {"STATECAT_LOCK_TIMEOUT": "0.5", "STATECAT_LOCK_STALE": "60"}
+            for args in (("show",), ("show", "--json"), ("status",), ("search", "One"), ("check",),
+                         ("find", "1"), ("census",), ("verify",), ("audit",)):
+                result = run_cli_env(self.dir, env, *args)
+                self.assertEqual(result.returncode, 1, args)
+                self.assertIn("lock is held", result.stderr, args)
+        finally:
+            lock.__exit__(None, None, None)
+
     def test_sc08_sc14_hook_and_pointer_writes_wait_for_the_project_lock(self):
         self.init_project()
         lock = self._hold_lock()
@@ -1697,7 +1713,7 @@ class StateCatTest(unittest.TestCase):
     def test_version_flag(self):
         result = run_cli(self.dir, "--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(result.stdout.strip().startswith("statecat 1.13.0"))
+        self.assertTrue(result.stdout.strip().startswith("statecat 1.13.1"))
 
     def test_packaging_and_ci_files_exist(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "pyproject.toml")))
@@ -3367,7 +3383,7 @@ class StateCatTest(unittest.TestCase):
         receipt = self.receipt()
         self.assertEqual(receipt["result"], "clean")
         self.assertEqual(receipt["problems"], 0)
-        self.assertEqual(receipt["version"], "1.13.0")
+        self.assertEqual(receipt["version"], "1.13.1")
         self.assertEqual(
             receipt["state_sha256"],
             hashlib.sha256(read_bytes(state_path(self.dir))).hexdigest(),

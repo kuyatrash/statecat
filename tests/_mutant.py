@@ -237,6 +237,11 @@ def _alternatives_hidden(sc):
     sc.challenge_of = challenge_of
 
 
+def _agent_name_unsanitized(sc):
+    """Agent names keep their control characters."""
+    sc.clean_agent_name = lambda value: value.strip()[:100]
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -266,6 +271,7 @@ MUTANTS = {
     "witness-is-writer": _witness_is_writer,
     "scope-unsaid": _scope_unsaid,
     "alternatives-hidden": _alternatives_hidden,
+    "agent-name-unsanitized": _agent_name_unsanitized,
 }
 
 
