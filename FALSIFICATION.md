@@ -173,3 +173,9 @@ one per line, in any order.
 - Falsifier: tests.test_phase7.Phase7Test.test_s66o_every_count_says_what_it_counts
 - Fires when: status prints its counts without a scope.
 - Mutant: scope-unsaid
+
+## F26: Every decision is listed with its rejected alternative
+- Claim: `audit --decisions` lists each decision with its `over:` line, or flags it as naming no alternative (feedback 79d).
+- Falsifier: tests.test_phase8.Phase8Test.test_s79d_audit_lists_each_decision_with_its_rejected_alternative
+- Fires when: decisions read as naming no alternative.
+- Mutant: alternatives-hidden

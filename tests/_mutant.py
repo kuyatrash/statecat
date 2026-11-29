@@ -225,6 +225,18 @@ def _scope_unsaid(sc):
     sc.COUNT_SCOPE = ""
 
 
+def _alternatives_hidden(sc):
+    """Every decision reads as naming no alternative."""
+    original = sc.challenge_of
+
+    def challenge_of(parsed, item):
+        data = original(parsed, item)
+        data["over"] = []
+        return data
+
+    sc.challenge_of = challenge_of
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -253,6 +265,7 @@ MUTANTS = {
     "origins-forgotten": _origins_forgotten,
     "witness-is-writer": _witness_is_writer,
     "scope-unsaid": _scope_unsaid,
+    "alternatives-hidden": _alternatives_hidden,
 }
 
 

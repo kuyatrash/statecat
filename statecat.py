@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.12.0: one living project state, readable by any agent in one read.
+"""StateCat v1.13.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -1121,6 +1121,9 @@ def _write_target(path):
 # file write, so its receipt holds an expected value that was written
 # before the result could be read (feedback 83a). See record_receipt.
 PENDING_WRITES = []
+# Extra facts a command files with its receipt, such as why compact
+# removed each claim from STATE.md (76e, 76f).
+RECEIPT_NOTES = {}
 
 
 def capture_write(filename, data):
@@ -3205,6 +3208,9 @@ def cmd_status(args):
         print("Expired claims: %d" % len(expired))
     if unverifiable:
         print("Unverifiable claims: %d" % len(unverifiable))
+    dropped = [item for item in archive.items if item_fields(archive, item).get("dropped")]
+    if dropped:
+        print("Dropped actions: %d (in %s)" % (len(dropped), ARCHIVE))
     idle = [item for item in state.items if item.bucket in WAITING_BUCKETS and item_fields(state, item).get("idle")]
     if idle:
         print("Idle waits: %d (not counted as work, never stale)" % len(idle))
@@ -3783,6 +3789,11 @@ def cmd_compact(args):
         for item_id, content in lost:
             sys.stderr.write("  #%s: %s\n" % (item_id if item_id is not None else "?", content))
         return 1
+    RECEIPT_NOTES["removed_from_state"] = {
+        str(item.item_id): "Decided item %s days old, past --older-than %d%s" % (
+            item_age_days(item), args.older_than, ("; " + args.because) if getattr(args, "because", None) else "")
+        for item in in_order
+    }
     atomic_write(os.path.join(directory, ARCHIVE), archive.lines)
     atomic_write(os.path.join(directory, STATE), state.lines)
     print("compact: moved %d item(s) to %s, kept %d protected line(s), destroyed 0, downgraded 0 (lossless)"
@@ -3806,6 +3817,15 @@ def cmd_archive(args):
     if item.bucket == "Parked" and not args.owner_approved:
         sys.stderr.write("error: #%d is Parked; archiving a parked item requires --owner-approved.\n" % item_id)
         return 1
+    dropped = getattr(args, "dropped", False)
+    if dropped and not getattr(args, "because", None):
+        sys.stderr.write("error: --dropped needs --because: say why the action was dropped\n")
+        return 1
+    if dropped and item.bucket == "Decided":
+        sys.stderr.write("error: --dropped is for actions, not decisions; supersede a decision instead\n")
+        return 1
+    if dropped:
+        field_text_or_fail(args.because, "because")
     silence = getattr(args, "ended_by_silence", False)
     if silence and item.bucket not in WAITING_BUCKETS:
         sys.stderr.write("error: --ended-by-silence only applies to waiting items; #%d is in %s\n" % (item_id, item.bucket))
@@ -3816,6 +3836,10 @@ def cmd_archive(args):
     block = item_block_lines(state, item)
     if item.bucket in WAITING_BUCKETS:
         block.append([waited_line(item), item.ending or state.dominant_ending()])
+    if dropped:
+        # A dropped action gets its own line (85n): lines saved and
+        # actions lost are two currencies.
+        block.append(["  - dropped: %s (%s)" % (args.because.strip(), today_str()), item.ending or state.dominant_ending()])
     if silence:
         # The errand ended by silence, not announcement (85c): the
         # watcher that noticed signs it, with how long it was silent.
@@ -4201,6 +4225,21 @@ def cmd_audit(args):
     wrong. Decided items by default: decisions are the claims."""
     directory = require_root()
     state, _archive = read_state_and_archive(directory)
+    if args.decisions:
+        # A decision without its rejected alternative is a stranger's
+        # instruction (79d): list every decision with its `over:` line.
+        decisions = [item for item in state.items if item.bucket == "Decided"]
+        named = 0
+        for item in decisions:
+            over = challenge_of(state, item)["over"]
+            if over:
+                named += 1
+                print("decision: %s %s; over: %s" % (id_label(item), item.text, " / ".join(over)))
+            else:
+                print("no alternative: %s %s" % (id_label(item), item.text))
+        print("audit: %d of %d decisions name the alternative they were chosen over" % (named, len(decisions)))
+        record_read(directory, "audit", [item.item_id for item in decisions])
+        return 0
     buckets = BUCKETS if args.all_buckets else ["Decided"]
     items = [item for item in state.items if item.bucket in buckets]
     flagged = [item for item in items if challenge_of(state, item)["unchallengeable"]]
@@ -4340,6 +4379,8 @@ def record_receipt(directory, command, before):
         "expected": expected,
         "files": {filename: hashlib.sha256(intended[filename]).hexdigest() for filename in written},
     }
+    if RECEIPT_NOTES:
+        entry["notes"] = dict(RECEIPT_NOTES)
     append_jsonl(directory, RECEIPTS, entry)
     return entry
 
@@ -4579,12 +4620,14 @@ def run_recorded(directory, args):
     """Run a command; if it wrote a state file, leave a receipt."""
     before = read_state_bytes(directory)
     del PENDING_WRITES[:]
+    RECEIPT_NOTES.clear()
     try:
         return args.func(args)
     finally:
         if PENDING_WRITES:
             record_receipt(directory, command_label(args).strip(), before)
             del PENDING_WRITES[:]
+        RECEIPT_NOTES.clear()
 
 
 # --- 1.8.0: three-valued reads, census, and waits ----------------------
@@ -5371,7 +5414,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.12.0: one living project state, readable by any agent "
+            "StateCat v1.13.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -5482,18 +5525,22 @@ def build_parser():
     p = sub.add_parser("audit", help="List decisions that say nothing about how they could be proved wrong")
     p.add_argument("--unchallengeable", action="store_true", help="The unchallengeable report (the default, and the only one so far)")
     p.add_argument("--all-buckets", dest="all_buckets", action="store_true", help="Audit every bucket, not only Decided")
+    p.add_argument("--decisions", action="store_true", help="List every decision with its rejected alternative, or flag it missing")
     p.set_defaults(func=cmd_audit)
 
     p = sub.add_parser("archive", help="Move an item to STATE-ARCHIVE.md by ID")
     p.add_argument("item", help="Item ID, e.g. 12")
     p.add_argument("--ended-by-silence", dest="ended_by_silence", action="store_true",
                    help="Waiting items: the wait ended with no word; record how long it was silent, signed by you")
+    p.add_argument("--dropped", action="store_true", help="The action was dropped, not done; needs --because")
+    p.add_argument("--because", help="With --dropped: why it was dropped")
     p.add_argument("--owner-approved", action="store_true", help="Required for a parked item")
     p.set_defaults(func=cmd_archive)
 
     p = sub.add_parser("compact", help="Archive Decided items older than N days")
     p.add_argument("--older-than", type=int, default=90, metavar="DAYS", help="Archive Decided items older than this (default 90)")
     p.add_argument("--dry-run", action="store_true", help="List what would be archived, without writing")
+    p.add_argument("--because", help="Why, filed with the reason for each claim in the compact receipt")
     p.set_defaults(func=cmd_compact)
 
     p = sub.add_parser("config", help="Show the effective .statecat/config, or set one key")

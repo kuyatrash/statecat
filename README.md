@@ -579,6 +579,16 @@ item also has `unread_since_write`: true when it was written after its
 last recorded read, so nobody has read the current version; `status`
 counts those.
 
+## Decisions and dropped actions
+
+Since 1.13.0, `audit --decisions` lists every decision with the
+alternative it was chosen over, or flags it as naming none. An action
+dropped rather than done is archived with its own line: `archive ID
+--dropped --because TEXT` adds `dropped: TEXT (date)`, findable with
+`find` and `search --archive`, and `status` counts them (`Dropped
+actions: N`). `compact --because TEXT` files a reason for every claim
+it moves out of STATE.md in its receipt.
+
 ## Configuration
 
 `.statecat/config` is a JSON file that tunes the defaults:

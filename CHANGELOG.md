@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.13.0 — 2026-11-28
+
+Phase 8 of the feedback fix plan: decision records and the dropped
+seek (feedback 79d, 85b, 81a, 85n, 76e, 76f).
+
+- `audit --decisions`: each decision with its rejected alternative, or
+  flagged.
+- `archive ID --dropped --because TEXT` adds a `dropped:` line;
+  `status` counts dropped actions.
+- `compact --because TEXT`; the compact receipt files a reason for
+  each claim it moves out of STATE.md.
+- No migration is needed: old decisions read as naming no
+  alternative, which is what they are. Falsifier F26.
+
 ## 1.12.0 — 2026-11-28
 
 Phase 7 of the feedback fix plan: counts and keys (feedback 66o, 83f;
