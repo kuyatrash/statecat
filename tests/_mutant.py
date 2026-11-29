@@ -198,6 +198,18 @@ def _references_ignored(sc):
     sc.dangling_references = lambda directory, state, archive: []
 
 
+def _lossy_blocks(sc):
+    """Compaction moves only an item's first line, dropping the rest."""
+    original = sc.item_block_lines
+    sc.item_block_lines = lambda state, item: original(state, item)[:1]
+
+
+def _compaction_unguarded(sc):
+    """A lossy compaction with the refuse-to-compress guard off."""
+    _lossy_blocks(sc)
+    sc.protected_lines = lambda parsed: set()
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -221,6 +233,8 @@ MUTANTS = {
     "idle-unmarked": _idle_unmarked,
     "tombstones-unwritten": _tombstones_unwritten,
     "references-ignored": _references_ignored,
+    "lossy-blocks": _lossy_blocks,
+    "compaction-unguarded": _compaction_unguarded,
 }
 
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.0 — 2026-11-28
+
+Phase 5 of the feedback fix plan: compaction safety (feedback 75e,
+66e, 65k, 69t, 82e).
+
+- `compact` refuses to write if any field line or recheck note would
+  be lost (the refuse-to-compress set), and ends with a summary line:
+  moved, kept, destroyed 0, downgraded 0. Its receipt names the agent
+  and reads back with `verify`.
+- Falsifier F22.
+
 ## 1.9.0 — 2026-11-28
 
 Phase 4 of the feedback fix plan: deletion and tombstones (feedback

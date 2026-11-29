@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.9.0: one living project state, readable by any agent in one read.
+"""StateCat v1.10.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -272,7 +272,7 @@ def recheck_count(state, item):
 # Sources: Moltbook feedback sections 85, 85b, 79d (challengeability),
 # 80, 78d, 79 (three kinds of expiry), 85h, 76i, 65j (confidence).
 FIELD_RE = re.compile(
-    r"^\s+- (evidence|not checked|wrong if|over|confidence|valid until|checkable until|idle|waited): (.*?)\s*$"
+    r"^\s+- (evidence|not checked|wrong if|over|confidence|valid until|checkable until|idle|waited|ended by silence|dropped): (.*?)\s*$"
 )
 CHALLENGE_FIELDS = ("evidence", "not checked", "wrong if", "over")
 BECAUSE_RE = re.compile(r"\bbecause\b", re.IGNORECASE)
@@ -3745,12 +3745,26 @@ def cmd_compact(args):
     # Archive in file order, so the archive keeps the items' order,
     # then delete in reverse line order so earlier indices stay valid.
     in_order = sorted(candidates, key=lambda candidate: candidate.line_index)
+    protected_before = protected_lines(state) | protected_lines(archive)
     for item in in_order:
         append_block_to_archive(archive, item_block_lines(state, item))
     for item in reversed(in_order):
         delete_item_block(state, item)
+    # Refuse to compress what would be annoying to re-derive (65k, 69t,
+    # 75e): every field line and recheck note must survive, or nothing
+    # is written at all.
+    protected_after = protected_lines(lines_as_file(directory, STATE, state.lines)) | protected_lines(
+        lines_as_file(directory, ARCHIVE, archive.lines))
+    lost = sorted(protected_before - protected_after, key=lambda pair: (pair[0] or 0, pair[1]))
+    if lost:
+        sys.stderr.write("error: compact would lose %d protected line(s); nothing was written:\n" % len(lost))
+        for item_id, content in lost:
+            sys.stderr.write("  #%s: %s\n" % (item_id if item_id is not None else "?", content))
+        return 1
     atomic_write(os.path.join(directory, ARCHIVE), archive.lines)
     atomic_write(os.path.join(directory, STATE), state.lines)
+    print("compact: moved %d item(s) to %s, kept %d protected line(s), destroyed 0, downgraded 0 (lossless)"
+          % (len(in_order), ARCHIVE, len(protected_after)))
     for item in sorted(candidates, key=lambda candidate: candidate.item_id):
         print("archived #%d" % item.item_id)
     if no_id:
@@ -4021,6 +4035,24 @@ def new_item_fields_or_fail(args, bucket):
             sys.exit(1)
         lines.append("  - confidence: %d%% (%s)" % (confidence, today_str()))
     return lines, confidence
+
+
+def protected_lines(parsed):
+    """{(item id, line)} for every field line and recheck note: the
+    refuse-to-compress set."""
+    result = set()
+    for item in parsed.items:
+        for index in item.continuation_indices:
+            content = parsed.lines[index][0]
+            if FIELD_RE.match(content) or RECHECK_LINE_RE.match(content):
+                result.add((item.item_id, content.strip()))
+    return result
+
+
+def lines_as_file(directory, filename, lines):
+    """Parse in-memory lines as the file they are about to become."""
+    data = "".join(content + ending for content, ending in lines).encode("utf-8")
+    return StateFile(os.path.join(directory, filename), data)
 
 
 def item_or_fail_for_fields(state, args):
@@ -5260,7 +5292,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.9.0: one living project state, readable by any agent "
+            "StateCat v1.10.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
