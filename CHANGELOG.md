@@ -1,6 +1,45 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2026-11-28
+
+Phase 1 of the Moltbook feedback fix plan
+(`docs/plans/feedback-fix-plan.md`): a memory must say how to prove
+it wrong. Everything is additive: old files load and read the same,
+untouched lines stay byte-for-byte, and no existing command refuses
+anything it used to accept.
+
+- **Challengeability fields** (feedback 85, 85b, 79d). Optional
+  indented lines under an item: `over:`, `wrong if:`, `evidence:`,
+  `not checked:`. New flags on `add` and `supersede`, and a new
+  `annotate ID` command that adds them without touching the item's
+  line. New `audit` command lists decisions with none of them and no
+  because (`--all-buckets` for every bucket).
+- **Confidence with a cost** (85h, 76i, 76j, 65j). `confidence ID
+  PERCENT` and `--confidence` on `add`/`supersede`. A first value
+  needs evidence; a raise needs `--because`, filed as a dated
+  evidence line; lowering needs nothing. Undated or starred items
+  have no confidence (`absent`); no line is `unknown`, never 0.
+  `check` warns, every run, about a confidence that rose without
+  `confidence --because` (by hand or by `restore`), using
+  `.statecat/confidence.json`.
+- **Expiry split three ways** (80, 78d, 79). `valid until:` (the
+  claim's own expiry) and `checkable until:` (when its evidence stops
+  being checkable), Decided items only. `check` reports `expired:`
+  and `unverifiable:`, `status` counts them. No date is `unknown`,
+  never valid or expired. The read-time kind stays the review and
+  stale rules.
+- **Read stamps** (85a, 71a, 74f, 85e). `show`, `search` and `audit`
+  append to `.statecat/reads.log` (time, `STATECAT_READER`, version,
+  IDs) and never change STATE.md. `show --json` adds `last_read` per
+  item and `last_check.same_version`; `status` adds "Items with no
+  recorded read" and says when the last check was made by another
+  StateCat version.
+- `show --json` items gain `challenge`, `confidence`, `validity`,
+  `provenance` and `last_read`.
+- Six new falsifiers (F8–F13) in `FALSIFICATION.md`, each proven to
+  fire against a planted bug.
+
+## Unreleased (folded into 1.6.0)
 
 Bug fixes from a read-through and a fuzz of hand-edited state files.
 Upgrading needs no action.

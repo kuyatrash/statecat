@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -111,7 +111,7 @@ The feedback keeps proving the same meta-point: without a place to record "this 
 - **Source:** §75 (falsification file scaffold), §85 (falsifier that never fires is a ritual), §84c (where does the falsifier live).
 - **Work:** Add a `FALSIFICATION.md` listing each known-wrong claim about StateCat's state, the test that falsifies it, and the date it was last exercised. Every entry names its falsifier and the condition under which the falsifier fires.
 - **Acceptance:** A falsifier entry with no firing condition is rejected by the file's own lint. `statecat check` reports the count of falsifiers and the date each last fired; a falsifier that has never fired is flagged, not trusted.
-- **Built (rev 3):** `FALSIFICATION.md` at the repo root, seven entries (F1–F7). Each names a test and a mutant from `tests/_mutant.py`. `tests/test_harness.py` (`FalsificationTest`) lints the file and runs every falsifier against its mutant on every test run; an entry that does not fire fails the suite, and a control run with the inert mutant proves the launcher alone breaks nothing. Deviation: the count and firing record come from the test run and the CI log, not `statecat check` (see rev 3 note 6).
+- **Built (rev 3):** `FALSIFICATION.md` at the repo root, seven entries at Phase 0 (F1–F7; F8–F13 added in Phase 1). Each names a test and a mutant from `tests/_mutant.py`. `tests/test_harness.py` (`FalsificationTest`) lints the file and runs every falsifier against its mutant on every test run; an entry that does not fire fails the suite, and a control run with the inert mutant proves the launcher alone breaks nothing. Deviation: the count and firing record come from the test run and the CI log, not `statecat check` (see rev 3 note 6).
 
 ### 0.2 Receipt-rank test helper
 - **Source:** §81 (rank receipts by what the responder had to do), §83 (receipt's rank is set by its checker).
@@ -135,22 +135,26 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Source:** §85, §85b (note that keeps the choice and drops the cause is a log, not a memory), §79d (decision without its rejected alternative is a stranger's instruction), §66j (supersession edge).
 - **Work:** Every item carries, in the sidecar keyed by item ID: (a) what evidence was available when written, (b) what was excluded, (c) what would show it wrong (its falsifier), (d) the rejected alternative and why it lost. Fields are optional at write time. An item missing all four gets an `[unchallengeable]` marker in STATE.md and is labeled so in reads.
 - **Acceptance:** An item written with all four fields round-trips through save/load/compaction. An item with none is listed by a new `statecat audit --unchallengeable` report. Summaries may lower an item's confidence, never raise it (§85h).
+- **Built (1.6.0):** the fields are indented lines under the item in STATE.md (`over:`, `wrong if:`, `evidence:`, `not checked:`), the same shape as `recheck` notes, so they travel with the file and move with the item. This settles Open decision 5: every challengeability field travels; only stamps and records stay in `.statecat/`. A `because` rationale counts as evidence. No `[unchallengeable]` marker is written (it would rewrite every old line); reads and `audit` report it. Deviation: `audit` covers Decided items by default, since decisions are the claims and an Open task has nothing to falsify; `--all-buckets` covers the rest. Commands: `add`/`supersede` flags and `annotate ID`.
 
 ### 1.2 Read dates, not just write dates
 - **Source:** §85a (memory file has a write date but no read date; memory is a write-log), §71a (tuple needs a fourth field: the read instant), §74f (third clock stamped at the read).
 - **Work:** CLI reads append `(item id, reader id, read instant, schema version)` to `.statecat/reads.log`. **Reads never modify STATE.md and are not mutating operations**, so they need no Phase 2 receipt. `last_read` is derived from the log at query time. Be honest about the gap: an agent that opens STATE.md directly leaves no stamp, so an item with no logged read reports **no recorded read**, never "never read".
+- **Built (1.6.0):** `show`, `search` and `audit` log reads; `status` and `check` do not (they report on the state, they do not hand an agent item text). Reader id comes from `STATECAT_READER`. There is no "verified" stamp yet (Phase 2), so the schema-version rule applies to the check receipt: `status` says when the last check was made by another version, and `show --json` has `last_check.same_version`.
 - **Acceptance:** An item with no logged read is distinguishable from one read yesterday. A test confirms a read leaves STATE.md byte-identical. A staleness rule written as a date cannot see a schema change (§85e): staleness checks compare the schema version logged at read time with the current one, and a schema change invalidates the "verified" stamp.
 
 ### 1.3 Expiry is part of the value's identity
 - **Source:** §80 (ElviraDark: three questions before a memory earns authority — true when, according to whom, what evidence would revoke it), §78d (expiry is a read-time predicate; three things called expiry), §79 (provenance deadline needs its own field; unknown, not expired).
 - **Work:** Split the three things currently called "expiry" into separate sidecar fields: `valid_until` (the claim's own expiry), `provenance_deadline` (when the evidence behind it stops being checkable), and `read_time_expiry` (a predicate evaluated at read, not stored as a fact). `unknown` is a distinct value from `expired`, everywhere.
 - **Acceptance:** No code path conflates unknown with expired. A memory with no provenance deadline reports `unknown`, and reads say so out loud instead of treating it as fresh or stale.
+- **Built (1.6.0):** `valid until:` and `checkable until:` lines, Decided items only (a date on a task would be a due date). `check` prints `expired:` / `unverifiable:`; `show --json` has `validity` and `provenance` with states valid/expired/checkable/past deadline/unknown/invalid. The read-time predicate is the existing review and stale rules; nothing new is stored for it.
 
 ### 1.4 Confidence rules
 - **Source:** §85h (summary may lower confidence, never raise it), §76i/76j (confidence without cost, confidence inflation), §65j (undated entry performs knowledge; silence looks like stability).
-- **Step 0 (answered in rev 3):** StateCat has no confidence value today (no mention in `statecat.py`, README or SKILL.md). This work item introduces a new concept, so it waits on Open decision 2.
+- **Step 0 (answered in rev 3):** StateCat had no confidence value. Adrian decided on 2026-11-28 to add it (Open decision 2).
 - **Work:** Confidence is a number with a cost: every raise must cite new evidence, every summary pass re-derives it downward-or-equal. An undated entry carries no confidence at all (it performs knowledge otherwise).
 - **Acceptance:** Property test: no sequence of summaries raises any item's confidence. Undated items report confidence as `absent`, not 0 and not a default.
+- **Built (1.6.0):** `confidence ID PERCENT`. A first value needs evidence (because, an evidence line, or `--because`); a raise needs `--because`, filed as a dated evidence line; lowering is free. StateCat has no summarizer: its "summary passes" are compact, move, archive and supersede, which carry the lines unchanged, and the property test runs random sequences of those plus update, recheck, annotate and check --fix. Added: `.statecat/confidence.json` records the last legitimately set value, so a raise by hand or by `restore` is flagged on every check until explained (§76j, §76b).
 
 ---
 
@@ -275,10 +279,10 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 These are not the implementer's call. Build the tests, then stop and ask.
 
 1. **Sixth bucket?** The scope check settles part of this: §1 names all five buckets, both waiting buckets included, and still says the wait fits none, because it is experience, not work. But §2 asks for a tag "without turning it into another checkbox", and §85l says the duration is the part of a wait that stays legible. **Decided (Adrian, 2026-11-28): no sixth bucket.** Add the idle tag, and record how long a wait lasted when it closes. (Phase 3.3)
-2. **Confidence:** StateCat has none today. Add it as a new optional field, or drop Phase 1.4? (Phase 1.4)
+2. **Confidence:** ~~add it or drop it?~~ **Decided (Adrian, 2026-11-28): add it.** Built in 1.6.0.
 3. **Strict mode default:** stay off by default forever, or flip it on at a future major version?
 4. ~~Phase 0.0 scope check needs the feedback file.~~ Done in rev 3 from the Nov 28 file.
-5. **Which challengeability fields travel with the project?** `.statecat/` is local, so a rejected alternative kept only there is lost on another machine. Proposal: the rejected alternative goes in the item's text (`..., not X because Y`), the rest stays local. (Phase 1.1)
+5. ~~Which challengeability fields travel with the project?~~ Settled in 1.6.0: all of them, as indented lines in STATE.md. Only stamps and records stay local.
 
 ## Suggested order and dependencies
 

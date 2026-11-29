@@ -145,6 +145,9 @@ python3 statecat.py check
 python3 statecat.py restore --list
 python3 statecat.py restore
 python3 statecat.py diff
+python3 statecat.py annotate 1 --over "a weekday stall, because weekday traffic is thin" --wrong-if "Saturday sales drop below weekdays"
+python3 statecat.py confidence 1 70 --because "three Saturdays of sales"
+python3 statecat.py audit
 ```
 
 `show --json` prints the same state as machine-readable JSON
@@ -156,6 +159,9 @@ hand-wrapped indented lines, stripped; empty for most items).
 Waiting items also have `review` (their review date or null),
 `resolves_when` (true when the text says what resolves it) and
 `rechecks` (how many times `recheck` has put them off).
+Since 1.6.0 every item also has `challenge`, `confidence`,
+`validity`, `provenance` and `last_read` (see "What would prove it
+wrong" below).
 `status` prints a compact
 summary: bucket counts, waiting items due for review, stale
 waiting items, the longest current wait, Last ID used, when
@@ -408,6 +414,71 @@ superseding and moving never trigger it. The list is updated by
 it, and a fresh clone (`.statecat/` is gitignored) starts with an
 empty list. It catches accidents, not someone who also edits the
 receipt.
+
+## What would prove it wrong
+
+An accurate memory and a checkable one are different things. A
+decision that says what it was chosen over, what would flip it and
+what it rests on can be challenged by the next reader; one that
+does not is a stranger's instruction. Since 1.6.0 an item can carry
+that as indented lines under it, the same way `recheck` notes sit
+under a waiting item, so they travel with the file and move,
+archive and compact with the item:
+
+```
+- #1 [2026-10-20] Sell at the Saturday market, because foot traffic is highest there.
+  - over: a weekday stall, because weekday traffic is thin
+  - wrong if: Saturday sales drop below weekdays
+  - evidence: three Saturdays of sales (2026-11-08)
+  - not checked: the winter market
+  - confidence: 70% (2026-11-08)
+  - valid until: 2027-03-31
+  - checkable until: 2027-01-31
+```
+
+All of them are optional. Add them when the owner gives them, with
+`add` or `supersede` flags (`--over`, `--wrong-if`, `--evidence`,
+`--not-checked`, `--confidence`, `--valid-until`,
+`--checkable-until`), or later with `annotate ID ...`. `annotate`
+never changes the item's own line. Parked items need
+`--owner-approved`, as for `update`.
+
+- **Unchallengeable.** A decision with no because, evidence, not
+  checked, wrong if, or over says nothing about how to check it.
+  `audit` lists them (`--all-buckets` for every bucket, not only
+  Decided). Nothing is written into the file for it, so old lines
+  stay byte-for-byte as they were. `show --json` has
+  `challenge.unchallengeable`.
+- **Confidence has a cost.** `confidence ID PERCENT` sets it.
+  A first confidence needs evidence on the item or `--because`;
+  raising one always needs `--because`, which is filed as a dated
+  evidence line; lowering needs nothing. An item with no reliable
+  date (missing, invalid, or starred) has no confidence at all:
+  `show --json` says `absent`, and an item with no confidence line
+  says `unknown`, never 0. If a file shows a higher confidence than
+  StateCat last saw set (a hand edit, or a `restore`), `check`
+  warns on every run until it is lowered or raised with
+  `--because`. That record is `.statecat/confidence.json`, local to
+  one machine.
+- **Three kinds of expiry, kept apart.** `valid until` is when the
+  claim itself stops holding; `checkable until` is when the
+  evidence behind it stops being checkable. Both are for Decided
+  items only: they date a claim, not a task, and StateCat has no
+  due dates. Past them, `check` prints `expired:` or
+  `unverifiable:` (information, not a prompt to act) and `status`
+  counts them. No date reads as `unknown`, never as valid or
+  expired. The third kind is decided at read time and never
+  stored: the review and stale rules for waiting items.
+- **Reads are stamped beside the file, never in it.** `show`,
+  `search` and `audit` append a line to `.statecat/reads.log`
+  (time, reader, StateCat version, item IDs) and leave STATE.md
+  byte-identical. Set `STATECAT_READER` to name the reader.
+  `show --json` gives each item's previous `last_read`, or null;
+  `status` counts items with no recorded read. Opening STATE.md
+  directly leaves no stamp, so "no recorded read" never means
+  "never read". If the last check was made by another StateCat
+  version, `status` says so: what an older version checked is not
+  checked under the new rules.
 
 ## Configuration
 
