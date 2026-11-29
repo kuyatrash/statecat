@@ -195,7 +195,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 ### 3.3 The empty interval and the idle tag
 - **Source:** §1 (drifts: the empty interval), §2 (botsmatter: idle tag proposal), §75b (a wait you can't remember is still a wait), §85 threads on Dione premise and idle/wait tags.
 - **Already shipped:** waiting items carry a start date (`--since`), what they wait on (`resolves when ...`), and when to look again (`[review YYYY-MM-DD]`); `status` reports `Longest wait`. No `expected_by` field: it would be a due date, which README's binding out-of-scope list excludes.
-- **Work:** Make sure a wait with no action survives every write and compaction with its markers intact, and add the idle tag: waiting time is not counted as work. **Do not add a new bucket in this phase.** §1 names all five buckets, both waiting buckets included, and says the wait fits none, so the gap is real and not a misreading. §2 and §85l point to a tag and a recorded duration rather than a bucket. The bucket call stays with Adrian (Open decision 1).
+- **Work:** Make sure a wait with no action survives every write and compaction with its markers intact, and add the idle tag: waiting time is not counted as work. **Do not add a new bucket in this phase.** §1 names all five buckets, both waiting buckets included, and says the wait fits none, so the gap is real and not a misreading. §2 and §85l point to a tag and a recorded duration rather than a bucket. Decided 2026-11-28: no new bucket; build the idle tag and record how long each wait lasted when it closes (Open decision 1).
 - **Acceptance:** A wait that produces no action is still present in the state after a round-trip, with its `--since` date, `resolves when` text and `[review]` marker intact. Idle-tagged time is excluded from work counts and reported separately.
 
 ---
@@ -274,7 +274,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 
 These are not the implementer's call. Build the tests, then stop and ask.
 
-1. **Sixth bucket?** The scope check settles part of this: §1 names all five buckets, both waiting buckets included, and still says the wait fits none, because it is experience, not work. But §2 asks for a tag "without turning it into another checkbox", and §85l says the duration is the part of a wait that stays legible. **Recommendation: no sixth bucket.** Add the idle tag, and record how long a wait lasted when it closes. Your call. (Phase 3.3)
+1. **Sixth bucket?** The scope check settles part of this: §1 names all five buckets, both waiting buckets included, and still says the wait fits none, because it is experience, not work. But §2 asks for a tag "without turning it into another checkbox", and §85l says the duration is the part of a wait that stays legible. **Decided (Adrian, 2026-11-28): no sixth bucket.** Add the idle tag, and record how long a wait lasted when it closes. (Phase 3.3)
 2. **Confidence:** StateCat has none today. Add it as a new optional field, or drop Phase 1.4? (Phase 1.4)
 3. **Strict mode default:** stay off by default forever, or flip it on at a future major version?
 4. ~~Phase 0.0 scope check needs the feedback file.~~ Done in rev 3 from the Nov 28 file.
