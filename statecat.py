@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.10.0: one living project state, readable by any agent in one read.
+"""StateCat v1.11.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -3125,6 +3125,7 @@ def cmd_show(args):
                 return 1
             buckets = [bucket]
         reads = last_reads(directory)
+        origins = item_origins(directory)
         shown = [item for item in state.items if item.bucket in buckets]
         listed = {}
         for item in shown:
@@ -3132,6 +3133,10 @@ def cmd_show(args):
             # The previous recorded read, or null: no read through the
             # CLI on this machine, which is not the same as never read.
             entry["last_read"] = reads.get(item.item_id)
+            entry["origin"] = origin_of(origins, state, item)
+            # Two stamps, and the gap is the finding (76a): written
+            # after its last read means nobody has read this version.
+            entry["unread_since_write"] = written_after_read(entry["origin"].get("written"), entry["last_read"])
             listed.setdefault(item.bucket, []).append(entry)
         data = {
             "project": project_name(state),
@@ -3209,10 +3214,17 @@ def cmd_status(args):
     reads = last_reads(directory)
     unread = [item for item in state.items if item.item_id is not None and item.item_id not in reads]
     if unread:
-        print("Items with no recorded read: %d" % len(unread))
+        print("Items with no recorded read: %d (this machine)" % len(unread))
     no_reading = receipts_with_no_reading(directory)
     if no_reading:
-        print("Receipts with no reading: %d (run verify)" % len(no_reading))
+        print("Receipts with no reading: %d (this machine; run verify)" % len(no_reading))
+    origins = item_origins(directory)
+    stale_reads = [
+        item for item in state.items
+        if item.item_id in reads and written_after_read(origin_of(origins, state, item).get("written"), reads[item.item_id])
+    ]
+    if stale_reads:
+        print("Items changed since their last recorded read: %d (this machine)" % len(stale_reads))
     try:
         size = os.path.getsize(os.path.join(directory, STATE))
     except OSError:
@@ -4463,6 +4475,15 @@ def cmd_verify(args):
         counts["read-back"] += 1
         states = ledger.setdefault(number, {})
         served_before = "served" in states
+        writer = receipt.get("writer") or "unknown"
+        self_served = writer != "unknown" and writer == agent_id()
+        if self_served and not served_before:
+            # A witness must not be the writer (41, 85d).
+            if args.strict:
+                print("%s: read back, but not stamped served: --strict refuses a read-back by its own writer (%s)"
+                      % (label, writer))
+                continue
+            print("warning: %s was read back by its own writer (%s); a different agent should verify it" % (label, writer))
         if not served_before:
             states["served"] = {"receipt": number, "state": "served", "time": _now_iso(),
                                 "seat": "cli-second-run", "agent": agent_id(), "route": "read-back from disk"}
@@ -4509,6 +4530,18 @@ def cmd_verify(args):
         % (counts["read-back"], counts["contradicted"], counts["superseded"], len(unreceipted))
     )
     return 1 if contradicted else 0
+
+
+def written_after_read(written, last_read):
+    """True when the item was written after its last recorded read,
+    False when read since, None when either stamp is missing."""
+    from datetime import datetime
+    if not written or not last_read:
+        return None
+    try:
+        return datetime.fromisoformat(written) > datetime.fromisoformat(last_read["time"])
+    except (TypeError, ValueError, KeyError):
+        return None
 
 
 def receipts_with_no_reading(directory):
@@ -4704,6 +4737,35 @@ def tombstones_by_id(directory):
     return result
 
 
+def item_origins(directory):
+    """{item id: (writer, receipt number, time)} from the newest
+    receipt that wrote each item's current block."""
+    origins = {}
+    for receipt in read_jsonl(directory, RECEIPTS):
+        if not isinstance(receipt.get("receipt"), int):
+            continue
+        for item_id, expected in receipt_items(receipt).items():
+            if expected is not None:
+                origins[item_id] = (receipt.get("writer") or "unknown", receipt["receipt"], receipt.get("time"), expected.get("block"))
+    return origins
+
+
+def origin_of(origins, parsed, item):
+    """Recorded (a receipt here wrote this exact block, and names its
+    writer) or testimony (no writer is known: hand-written, written on
+    another machine, or changed since). Feedback 66i, 85d."""
+    entry = origins.get(item.item_id)
+    block = "\n".join(parsed.lines[index][0] for index in [item.line_index] + item.continuation_indices)
+    if entry is None:
+        return {"kind": "testimony", "writer": None, "receipt": None, "written": None,
+                "why": "no receipt on this machine wrote it"}
+    writer, number, when, written_block = entry
+    if written_block != block:
+        return {"kind": "testimony", "writer": None, "receipt": number, "written": when,
+                "why": "changed since receipt R%d wrote it" % number}
+    return {"kind": "recorded", "writer": writer, "receipt": number, "written": when, "why": None}
+
+
 def cmd_find(args):
     directory = require_root()
     item_id = parse_id(args.item)
@@ -4712,10 +4774,17 @@ def cmd_find(args):
         return 1
     report = find_report(directory, item_id)
     report["seat"] = "this machine's files and records"
+    if report["result"] == "found":
+        state, archive = read_state_and_archive(directory)
+        parsed = state if report["file"] == STATE else archive
+        report["origin"] = origin_of(item_origins(directory), parsed, parsed.find(item_id))
     if args.json:
         print(json.dumps(report, indent=2))
     elif report["result"] == "found":
-        print("found: #%d in %s (%s)" % (item_id, report["bucket"], report["file"]))
+        origin = report["origin"]
+        said = ("recorded by %s (R%d)" % (origin["writer"], origin["receipt"]) if origin["kind"] == "recorded"
+                else "testimony: %s" % origin["why"])
+        print("found: #%d in %s (%s); %s" % (item_id, report["bucket"], report["file"], said))
     elif report["result"] == "not-found":
         print("not-found: #%d is in neither %s nor %s; %s" % (item_id, STATE, ARCHIVE, report["why"]))
     else:
@@ -5292,7 +5361,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.10.0: one living project state, readable by any agent "
+            "StateCat v1.11.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -5397,6 +5466,7 @@ def build_parser():
     p.add_argument("--owner-approved", dest="owner_approved", action="store_true",
                    help="The owner confirms receipts an earlier verify already read back")
     p.add_argument("--all", action="store_true", help="Also list receipts superseded by later ones")
+    p.add_argument("--strict", action="store_true", help="Refuse to stamp served when the reader is the receipt's own writer")
     p.set_defaults(func=cmd_verify)
 
     p = sub.add_parser("audit", help="List decisions that say nothing about how they could be proved wrong")

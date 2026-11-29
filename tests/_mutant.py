@@ -210,6 +210,16 @@ def _compaction_unguarded(sc):
     sc.protected_lines = lambda parsed: set()
 
 
+def _origins_forgotten(sc):
+    """No item has a known writer, so nothing is ever recorded."""
+    sc.item_origins = lambda directory: {}
+
+
+def _witness_is_writer(sc):
+    """verify cannot tell who is reading."""
+    sc.agent_id = lambda: "unknown"
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -235,6 +245,8 @@ MUTANTS = {
     "references-ignored": _references_ignored,
     "lossy-blocks": _lossy_blocks,
     "compaction-unguarded": _compaction_unguarded,
+    "origins-forgotten": _origins_forgotten,
+    "witness-is-writer": _witness_is_writer,
 }
 
 

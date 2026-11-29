@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -236,6 +236,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Source:** §85d (every audit field I added was written by the reader, so none can witness the store), §66f (evidence is what a third party can check), §41 (witness who can't be the mutator), §66i (row with no writer id is testimony, never recollection), §76a (two stamps, and the gap is the finding).
 - **Work:** Every item carries a writer id in the sidecar, distinct from any reader id. Audit fields are written by a witness that is neither the writer nor the reader of the item: **a later session's check, or Human** (ground rule 7; CI is not available in a user's project). Items with no writer id are labeled testimony, never recollection, in all output. Every item carries two stamps (write stamp, read stamp from Phase 1.2) and the gap between them is reported as a finding, not hidden.
 - **Acceptance:** An item with no writer id renders as testimony in every surface. An audit field written by the item's reader produces a warning in default mode and is refused under `--strict`.
+- **Built (1.11.0):** the writer id lives in the receipts, not in a new per-item field, so it is only as good as the receipts on this machine; that is stated in the `testimony` reason. Surfaces that label it: `show --json` and `find`. `show` and `search` print the file's own lines and are left as they are. The audit field is the `served` stamp: by the receipt's own writer it warns, under `verify --strict` it is refused. Agents with no name (`unknown`) cannot be told apart, which is also stated.
 
 ---
 

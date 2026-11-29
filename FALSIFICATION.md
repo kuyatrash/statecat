@@ -155,3 +155,15 @@ one per line, in any order.
 - Falsifier: tests.test_phase5.Phase5Test.test_s75e_compaction_loses_nothing_from_the_refuse_to_compress_set
 - Fires when: compaction drops continuation lines and the guard is off.
 - Mutant: compaction-unguarded
+
+## F23: Recorded and testimony are told apart
+- Claim: an item whose current text a receipt here wrote is `recorded` with its writer; any other item is `testimony`, in `show --json` and `find` (feedback 66i).
+- Falsifier: tests.test_phase6.Phase6Test.test_s66i_a_row_with_no_writer_is_testimony_in_every_surface
+- Fires when: no item has a known writer.
+- Mutant: origins-forgotten
+
+## F24: A witness cannot be the writer
+- Claim: `verify` warns when the agent reading a receipt back is the one that wrote it, and `--strict` refuses to stamp it served (feedback 41, 85d).
+- Falsifier: tests.test_phase6.Phase6Test.test_s41_a_witness_cannot_be_the_writer
+- Fires when: verify cannot tell who is reading.
+- Mutant: witness-is-writer

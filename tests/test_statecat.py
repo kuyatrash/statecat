@@ -1697,7 +1697,7 @@ class StateCatTest(unittest.TestCase):
     def test_version_flag(self):
         result = run_cli(self.dir, "--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(result.stdout.strip().startswith("statecat 1.10.0"))
+        self.assertTrue(result.stdout.strip().startswith("statecat 1.11.0"))
 
     def test_packaging_and_ci_files_exist(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "pyproject.toml")))
@@ -3367,7 +3367,7 @@ class StateCatTest(unittest.TestCase):
         receipt = self.receipt()
         self.assertEqual(receipt["result"], "clean")
         self.assertEqual(receipt["problems"], 0)
-        self.assertEqual(receipt["version"], "1.10.0")
+        self.assertEqual(receipt["version"], "1.11.0")
         self.assertEqual(
             receipt["state_sha256"],
             hashlib.sha256(read_bytes(state_path(self.dir))).hexdigest(),
