@@ -538,6 +538,28 @@ by `move` or `archive`, StateCat adds how long it lasted:
 `waited: 12 days (2026-11-01 to 2026-11-13)`, or `waited: unknown`
 when its start date is not known.
 
+## Tombstones
+
+An item that leaves both files leaves a tombstone in
+`.statecat/tombstones.jsonl`: who signed it (`STATECAT_AGENT`), when,
+why, its last known text (from its newest receipt, else the newest
+snapshot holding it; never invented, and `null` when neither does),
+and which records it was removed from. Since 1.9.0 tombstones are
+written by:
+
+- `check --accept-missing --because TEXT`, for an item removed by hand
+  on purpose. Without `--because` it notes that no reason was given;
+  `--strict` refuses instead.
+- `restore`, for every item the restore takes out of both files: the
+  state is rolled back, the evidence is not.
+- `archive ID --ended-by-silence`, for a wait that ended with no word.
+  The archived item gets an `ended by silence:` line with how long it
+  was silent, signed by whoever noticed.
+
+`find` tells an erased item (tombstone) from one never issued and one
+missing with no tombstone. `check` prints `dangling:` for an item that
+mentions an #ID found in neither file.
+
 ## Configuration
 
 `.statecat/config` is a JSON file that tunes the defaults:

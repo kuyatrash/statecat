@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -218,6 +218,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Source:** §82e (deletion is a write to one projection; a lossy compaction must carry its flag and source id), §76k (deleted line whose dependents stayed).
 - **Work:** Deletion marks the item deleted in every projection that holds it (STATE.md, archive, sidecar), or records which projections were not reached. Dependents of a deleted item are flagged, not left dangling. A lossy compaction carries its flag and source id.
 - **Acceptance:** Test: delete an item with dependents; dependents are flagged in the report. Compaction output names what it dropped.
+- **Built (1.9.0):** StateCat has no delete command; items leave the files by hand edits (accepted with `check --accept-missing`) or by `restore`, and both now write tombstones. The before text comes from the item's newest receipt, else a snapshot, else `null`. Dependents are items that mention the erased #ID (`dangling:`). Compaction is lossless (it moves blocks) and is covered in Phase 5.
 
 ---
 

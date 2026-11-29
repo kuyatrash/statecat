@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.8.0: one living project state, readable by any agent in one read.
+"""StateCat v1.9.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -986,6 +986,9 @@ def warnings_for(state, archive, directory=None):
                 "ledger-edited: #%d was seen at an earlier check and left the ID ledger "
                 "with no accept record; the ledger was edited" % item_id
             )
+    # 1.9.0: a line whose referent is gone from both files (76k).
+    if directory:
+        warnings.extend(dangling_references(directory, state, archive))
     # 1.6.0: confidence and validity. Reports only: never a reason to
     # block a write, and never a prompt to act on the item.
     record = load_confidence_record(directory) if directory else {}
@@ -3767,12 +3770,27 @@ def cmd_archive(args):
     if item.bucket == "Parked" and not args.owner_approved:
         sys.stderr.write("error: #%d is Parked; archiving a parked item requires --owner-approved.\n" % item_id)
         return 1
+    silence = getattr(args, "ended_by_silence", False)
+    if silence and item.bucket not in WAITING_BUCKETS:
+        sys.stderr.write("error: --ended-by-silence only applies to waiting items; #%d is in %s\n" % (item_id, item.bucket))
+        return 1
     take_snapshot(directory, "pre-write")
     state, archive = read_state_and_archive(directory)
     item = find_item_or_fail(state, item_id)
     block = item_block_lines(state, item)
     if item.bucket in WAITING_BUCKETS:
         block.append([waited_line(item), item.ending or state.dominant_ending()])
+    if silence:
+        # The errand ended by silence, not announcement (85c): the
+        # watcher that noticed signs it, with how long it was silent.
+        quiet = silence_days(state, item)
+        signer = agent_id()
+        note = "  - ended by silence: %s with no word (noticed by %s, %s)" % (
+            ("%d day%s" % (quiet, "" if quiet == 1 else "s")) if quiet is not None else "an unknown time",
+            signer, today_str())
+        block.append([note, item.ending or state.dominant_ending()])
+        write_tombstone(directory, item_id, "silence", "ended by silence", "\n".join(line[0] for line in block[:-1]),
+                        "the item as archived", {"STATE-ARCHIVE.md": "kept (archived)"}, silence_days=quiet)
     append_block_to_archive(archive, block)
     atomic_write(os.path.join(directory, ARCHIVE), archive.lines)
     state, _archive = read_state_and_archive(directory)
@@ -4568,9 +4586,90 @@ def find_report(directory, item_id):
     return {"id": item_id, "result": "not-found", "bucket": None, "file": None, "why": why}
 
 
+TOMBSTONES = os.path.join(".statecat", "tombstones.jsonl")
+
+
+def write_tombstone(directory, item_id, kind, reason, before, source, projections=None, silence_days=None):
+    """A signed record that an item left both files, with its last
+    known text (the diff's before side) and where that text came from.
+    A tombstone with no before text says so; it is never invented."""
+    reached = {STATE: "absent", ARCHIVE: "absent", "ID ledger": "kept (the ID stays retired)"}
+    reached.update(projections or {})
+    entry = {
+        "id": item_id, "time": _now_iso(), "kind": kind, "signer": agent_id(), "reason": reason,
+        "before": before, "before_source": source or "unknown: no receipt or snapshot here holds it",
+        "projections": reached, "version": VERSION,
+    }
+    if silence_days is not None:
+        entry["silence_days"] = silence_days
+    append_jsonl(directory, TOMBSTONES, entry)
+
+
+def snapshot_text(directory, name, item_id):
+    for snapshot, _kind, path in list_snapshots(directory):
+        if snapshot == name:
+            data = {}
+            for filename in (STATE, ARCHIVE):
+                try:
+                    with open(os.path.join(path, filename), "rb") as handle:
+                        data[filename] = handle.read()
+                except OSError:
+                    data[filename] = None
+            found = read_back(data, item_id)
+            return found["block"] if found else None
+    return None
+
+
+def dangling_references(directory, state, archive):
+    """Warnings for items that mention an #ID that is in neither file."""
+    present = present_ids(state, archive)
+    found = []
+    for item in state.items:
+        text = " ".join([item.text] + [state.lines[index][0] for index in item.continuation_indices])
+        for referent in sorted(set(int(number) for number in re.findall(r"#([0-9]{1,%d})\b" % MAX_ID_DIGITS, text))):
+            if referent != item.item_id and referent not in present:
+                why = find_report(directory, referent)["why"]
+                found.append("dangling: %s refers to #%d, which is in neither file (%s)" % (id_label(item), referent, why))
+    return found
+
+
+def last_known_text(directory, item_id):
+    """(text, source) for an item that is gone: the block its newest
+    receipt meant to write, else the newest snapshot holding it, else
+    (None, None). Text edited by hand after either is not known."""
+    for receipt in reversed(read_jsonl(directory, RECEIPTS)):
+        if not isinstance(receipt.get("receipt"), int):
+            continue
+        expected = receipt_items(receipt)
+        if item_id in expected and expected[item_id] is not None:
+            return expected[item_id].get("block"), "receipt R%d (%s)" % (receipt["receipt"], receipt.get("command", "?"))
+    snapshot = snapshot_holding(directory, item_id)
+    if snapshot:
+        return snapshot_text(directory, snapshot, item_id), "snapshot %s" % snapshot
+    return None, None
+
+
+def silence_days(state, item):
+    """Days since the last word on a waiting item: its newest recheck
+    note, else its own date. None when neither is a real date."""
+    last = item.item_date if reliable_date(item) else None
+    for index in item.continuation_indices:
+        match = re.match(r"^\s+- ([0-9]{4}-[0-9]{2}-[0-9]{2}) still waiting\b", state.lines[index][0])
+        if match and _valid_date(match.group(1)) and (last is None or match.group(1) > last):
+            last = match.group(1)
+    if last is None:
+        return None
+    return (date.today() - date.fromisoformat(last)).days
+
+
 def tombstones_by_id(directory):
-    """{item id: tombstone}; filled in by Phase 4."""
-    return {}
+    """{item id: latest tombstone}."""
+    result = {}
+    for entry in read_jsonl(directory, TOMBSTONES):
+        item_id = entry.get("id")
+        if isinstance(item_id, int) and not isinstance(item_id, bool):
+            result[item_id] = entry
+    return result
 
 
 def cmd_find(args):
@@ -4775,6 +4874,14 @@ def accept_missing_ids(directory, state, archive, because=None):
     append_jsonl(directory, LEDGER_HISTORY, {
         "time": _now_iso(), "event": "accepted", "ids": gone, "agent": agent_id(), "because": because,
     })
+    record = load_confidence_record(directory)
+    for item_id in gone:
+        before, source = last_known_text(directory, item_id)
+        write_tombstone(directory, item_id, "accepted-missing", because, before, source,
+                        {"confidence record": "dropped" if record.pop(item_id, None) is not None else "none",
+                         "ID ledger": "dropped (the ID stays retired: Last ID used is past it)"})
+    if os.path.exists(os.path.join(directory, CONFIDENCE_RECORD)):
+        save_confidence_record(directory, record)
     receipt["seen_ids"] = sorted(present_ids(state, archive))
     path = os.path.join(directory, CHECK_RECEIPT)
     try:
@@ -4833,6 +4940,11 @@ def cmd_check(args):
     directory = require_root()
     state, archive = read_state_and_archive(directory)
     if getattr(args, "accept_missing", False):
+        if not getattr(args, "because", None):
+            if getattr(args, "strict", False):
+                sys.stderr.write("error: --strict: --accept-missing needs --because; a deletion without a reason cannot be audited\n")
+                return 1
+            print("note: no --because given; the tombstones record no reason")
         accepted = accept_missing_ids(directory, state, archive, getattr(args, "because", None))
         if accepted:
             print(
@@ -5046,8 +5158,17 @@ def cmd_restore(args):
             data_by_filename.append((filename, handle.read()))
     # Safety snapshot next; it is never the default target.
     take_snapshot(directory, "safety")
+    before = read_state_bytes(directory)
     atomic_write_pair(directory, data_by_filename)
     print("restored %s" % target_name)
+    # Roll back the state, never the evidence (76b): an item the
+    # restore takes out of both files gets a tombstone with its text.
+    old = locations(*_parse_pair(directory, before))
+    new = locations(*_parse_pair(directory, dict(data_by_filename)))
+    for item_id in sorted(set(old) - set(new)):
+        write_tombstone(directory, item_id, "restore", "rolled back by restore to %s" % target_name,
+                        old[item_id]["block"], "the files just before the restore")
+        print("tombstone: #%d (rolled back; its text is kept in %s)" % (item_id, TOMBSTONES))
     # Verify what was restored: a snapshot can itself carry structural
     # problems, and installing it silently would trade one broken
     # state for another.
@@ -5139,7 +5260,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.8.0: one living project state, readable by any agent "
+            "StateCat v1.9.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -5253,6 +5374,8 @@ def build_parser():
 
     p = sub.add_parser("archive", help="Move an item to STATE-ARCHIVE.md by ID")
     p.add_argument("item", help="Item ID, e.g. 12")
+    p.add_argument("--ended-by-silence", dest="ended_by_silence", action="store_true",
+                   help="Waiting items: the wait ended with no word; record how long it was silent, signed by you")
     p.add_argument("--owner-approved", action="store_true", help="Required for a parked item")
     p.set_defaults(func=cmd_archive)
 
@@ -5272,7 +5395,8 @@ def build_parser():
     p.add_argument("--fix-ids", dest="fix_ids", action="store_true", help="Alias for --fix")
     p.add_argument("--accept-missing", dest="accept_missing", action="store_true",
                    help="Stop reporting IDs that an earlier check saw and that were removed on purpose")
-    p.add_argument("--because", help="With --accept-missing: why they were removed, kept in the ledger history")
+    p.add_argument("--because", help="With --accept-missing: why they were removed, kept in the ledger history and tombstones")
+    p.add_argument("--strict", action="store_true", help="Refuse what default mode only warns about (--accept-missing without --because)")
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("restore", help="Restore a paired snapshot of both files")
