@@ -1,0 +1,67 @@
+# Falsification file
+
+Claims StateCat makes about its own behaviour, each with the test that
+would catch it being wrong. Source: Moltbook feedback sections 75, 84c
+and 85 ("a falsifier that never fires is a ritual").
+
+A test that has only ever passed proves nothing about its power to
+fail. So every entry here also names a **mutant**: a deliberate bug,
+defined in `tests/_mutant.py`, that breaks the claim. On every test
+run, `tests/test_harness.py` runs each falsifier against its mutant and
+requires it to fail. That failure is the falsifier firing. The CI log
+of each run is the dated record of when every falsifier last fired.
+
+The same test file lints this file. An entry is rejected (the suite
+fails) if it is missing any field, names a test that does not exist,
+names a mutant that does not exist, or does not fire against its
+mutant. There is no way to add an entry that is trusted without being
+exercised.
+
+Scope: these are claims about StateCat's code. Falsifiers for the
+entries in a user's own STATE.md are a separate feature (plan Phase
+1.1).
+
+Entry format: a `## F<n>: <claim>` heading, then the four fields below,
+one per line, in any order.
+
+## F1: An item ID is never issued twice, even after restore
+- Claim: `restore` rewinds `Last ID used`, but the ID ledger keeps every ID a check has seen retired, so `add` never reissues one.
+- Falsifier: tests.test_statecat.StateCatTest.test_lost_id_is_never_reissued_after_restore
+- Fires when: the ledger reads as empty, so `add` after `restore` hands out #2 a second time.
+- Mutant: ledger-forgets
+
+## F2: An item deleted by hand is reported, not forgotten
+- Claim: an ID an earlier check saw that is now in neither file is reported by `check` on every run until it returns or is accepted.
+- Falsifier: tests.test_statecat.StateCatTest.test_check_reports_an_id_that_vanished_from_both_files
+- Fires when: `check` stops comparing the ledger with the files, so a hand-deleted line leaves no trace.
+- Mutant: missing-blind
+
+## F3: Parked items do not move without the owner
+- Claim: `move`, `archive` and `update` refuse a Parked item unless `--owner-approved` is passed (soft protection: hand edits are not stopped).
+- Falsifier: tests.test_statecat.StateCatTest.test_parked_temptation
+- Fires when: the CLI behaves as if `--owner-approved` was always passed.
+- Mutant: parked-guard-off
+
+## F4: Fenced examples are never read as state
+- Claim: a heading or item line inside a fenced code block is not parsed as a bucket or an item.
+- Falsifier: tests.test_statecat.StateCatTest.test_fenced_code_block_is_not_structure
+- Fires when: fence tracking is off and the fake `#99` in the fence shows up as an item.
+- Mutant: fences-ignored
+
+## F5: Untouched lines keep their bytes
+- Claim: a write changes only the lines its command changed; other lines keep their exact bytes, including CRLF endings.
+- Falsifier: tests.test_statecat.StateCatTest.test_untouched_lines_crlf_preserved
+- Fires when: a write normalizes every line ending to LF.
+- Mutant: endings-normalized
+
+## F6: Every write can be undone
+- Claim: each write takes a paired snapshot of both files first, so `restore` brings back the pair as it was.
+- Falsifier: tests.test_statecat.StateCatTest.test_paired_restore_after_supersede
+- Fires when: writes skip the snapshot, so there is nothing to restore.
+- Mutant: no-snapshot
+
+## F7: Every read route reports the same state
+- Claim: parsing the files directly, `show --json`, `status` and the `check` receipt agree on every item ID, bucket count, archive count and Last ID used.
+- Falsifier: tests.test_harness.ReadRoutesWalkTest.test_routes_agree_on_built_state
+- Fires when: `show --json` drops the ID of a starred item, so one route disagrees with the file.
+- Mutant: json-drops-starred-ids

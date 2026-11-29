@@ -34,9 +34,20 @@ LEGACY_POINTER = (
 )
 
 
+def cli_command():
+    """The command that runs the CLI. Normally statecat.py; under
+    STATECAT_MUTANT it is tests/_mutant.py with that deliberate bug
+    applied, so the falsification tests can prove a test fires
+    (see FALSIFICATION.md)."""
+    mutant = os.environ.get("STATECAT_MUTANT")
+    if mutant:
+        return [sys.executable, os.path.join(ROOT, "tests", "_mutant.py"), mutant]
+    return [sys.executable, CLI]
+
+
 def run_cli(cwd, *args):
     return subprocess.run(
-        [sys.executable, CLI, *args],
+        [*cli_command(), *args],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -47,7 +58,7 @@ def run_cli_env(cwd, env, *args):
     merged = dict(os.environ)
     merged.update(env)
     return subprocess.run(
-        [sys.executable, CLI, *args],
+        [*cli_command(), *args],
         cwd=cwd,
         capture_output=True,
         text=True,

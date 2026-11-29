@@ -5,6 +5,16 @@
 Bug fixes from a read-through and a fuzz of hand-edited state files.
 Upgrading needs no action.
 
+- Tests only (no CLI change): Phase 0 of the Moltbook feedback fix
+  plan (`docs/plans/feedback-fix-plan.md`). `FALSIFICATION.md` lists
+  seven claims StateCat makes about itself, each with a test and a
+  deliberate bug (`tests/_mutant.py`) the test must catch; every run
+  proves each falsifier still fires. `tests/receipts.py` grades
+  receipts by what their producer had to do (read-back, affected
+  count, or nothing). A read-routes walk checks that the files,
+  `show --json`, `status` and the check receipt agree on every ID and
+  count.
+
 - `restore` of the oldest snapshot no longer crashes or loses that
   snapshot. At the `backups_kept` limit (20 by default), the safety
   snapshot taken before the restore pruned the oldest snapshot,
