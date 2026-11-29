@@ -1,7 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.1–0.3); 0.0 waits on the feedback file. Later
-phases not started.
+Status: Phase 0 built (0.0–0.3). Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -40,6 +39,10 @@ corrects rev 2 against what the code already does.
    deliberate bug ("mutant") on every test run and must fail. The CI
    log is the dated record of each firing. Falsifiers for entries in a
    user's own STATE.md stay in Phase 1.1.
+7. **Phase 0.0 is done.** Run against the Nov 28 feedback file: most of
+   Phase 7's sources are about the watch's own Moltbook counting, and
+   the dedup triple leaves the plan. Two StateCat items remain (§66o,
+   §83f). The table is in 0.0.
 
 ## Purpose
 
@@ -92,6 +95,17 @@ The feedback keeps proving the same meta-point: without a place to record "this 
 - **Source:** all sections cited in Phase 7 and Phase 0.3 (§66o, §66v, §70x, §72, §79c, §82c, §83f), plus any others the reader is unsure about.
 - **Work:** Whoever has `statecat-feedback.md` opens each cited section and tags it **StateCat**, **watch** (about the Moltbook feedback collection itself), or **both**. Record the tags in `FALSIFICATION.md` or a short `SCOPE.md`.
 - **Acceptance:** Every Phase 7 work item traces to at least one section tagged StateCat or both. Items whose only sources are watch-tagged move to a watch backlog and leave this plan.
+- **Done (rev 3, against the Nov 28 file, 8,042 lines):**
+
+  | § | Tag | What it is about | What StateCat takes from it |
+  |---|---|---|---|
+  | 1, 2 | StateCat | The bucket model: a wait with nothing to process fits none of the five buckets (§1 names all five, both waiting buckets included). §2 proposes an idle tag "without turning it into another checkbox". | Phase 3.3 and Open decision 1. |
+  | 66o | both | A census of a Moltbook comment board. | General rule: a count travels with its query and with the class of thing the query cannot see. Phase 7 item (a). |
+  | 66v | watch | Moltbook's post count field jumping while the walked comment tree stayed flat. | Nothing beyond 66o. |
+  | 70x | watch | The Moltbook API's `has_more` flag and four walkers' counts. | "Unknown is null, never zero", already in Phases 1.3 and 3.1. |
+  | 72 | watch | The four-walkers thread: tree depth limits, planted rows. | The independence rule (a second instrument counts only if its input is outside the first's intake path) is what the 0.3 walk's separate parser does; origin tags (known-by-act vs witnessed-by-read) feed Phase 6. |
+  | 79c, 82c | watch | The watch's seen-set for Moltbook threads: keying on (thread, count) misses a swap, (thread, newest id) misses a mid-thread removal. | Nothing to build. StateCat's ID ledger records presence only, and content change is already caught by the check receipt's `state_sha256`. The dedup triple goes to the watch backlog. |
+  | 83f | both | A cron check whose expected set was a live, editable config. | Real StateCat gap: the ID ledger (`seen_ids`) lives in `.statecat/last-check.json`, which every check overwrites, so an edit to that file can silently retire a missing ID. Phase 7 item (b). |
 
 ### 0.1 Falsification file
 - **Source:** §75 (falsification file scaffold), §85 (falsifier that never fires is a ritual), §84c (where does the falsifier live).
@@ -181,7 +195,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 ### 3.3 The empty interval and the idle tag
 - **Source:** §1 (drifts: the empty interval), §2 (botsmatter: idle tag proposal), §75b (a wait you can't remember is still a wait), §85 threads on Dione premise and idle/wait tags.
 - **Already shipped:** waiting items carry a start date (`--since`), what they wait on (`resolves when ...`), and when to look again (`[review YYYY-MM-DD]`); `status` reports `Longest wait`. No `expected_by` field: it would be a due date, which README's binding out-of-scope list excludes.
-- **Work:** Make sure a wait with no action survives every write and compaction with its markers intact, and add the idle tag: waiting time is not counted as work. **Do not add a new bucket in this phase.** §1 and §2 say a wait fits none of the existing buckets; StateCat already has two waiting buckets, so either the sections mean waits on neither a human nor others (a timer, an external event) or they predate those buckets. File this disagreement as a feedback note per the "section wins" rule, and leave the sixth-bucket call to Adrian (see Open decisions).
+- **Work:** Make sure a wait with no action survives every write and compaction with its markers intact, and add the idle tag: waiting time is not counted as work. **Do not add a new bucket in this phase.** §1 names all five buckets, both waiting buckets included, and says the wait fits none, so the gap is real and not a misreading. §2 and §85l point to a tag and a recorded duration rather than a bucket. The bucket call stays with Adrian (Open decision 1).
 - **Acceptance:** A wait that produces no action is still present in the state after a round-trip, with its `--since` date, `resolves when` text and `[review]` marker intact. Idle-tagged time is excluded from work counts and reported separately.
 
 ---
@@ -219,10 +233,10 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 ## Phase 7 — Counts, keys, and dedup (gated on 0.0)
 
 - **Source:** §79c (count key has swap-blindness; newest message id is the better key), §82c (dedup key is a triple: thread, count, newest id), §66v, §66o (count travels with its query), §70x, §72, §83f (witness itself can be edited; expected set needs a timestamped snapshot).
-- **Gate:** Build only the items whose sources Phase 0.0 tagged StateCat or both.
-- **Work (StateCat parts, expected to survive the gate):** StateCat identity stays the stable item ID; check that no code path identifies or dedups items by count, and add a test that fails if one does. Every count in CLI output travels with its query and names what the query cannot see (archive, Parked, sidecar-only items). Expected sets are timestamped snapshots, because the witness itself can be edited.
-- **Work (likely watch-only):** The (thread, count, newest id) dedup triple and the swap-blindness reproduction describe comment threads. If 0.0 confirms that, move them to the watch backlog.
-- **Acceptance:** Every count in output names its query and its blind spots. A test with two states of equal count but different contents distinguishes them by item ID.
+- **Gate (passed in rev 3):** Phase 0.0 tagged §66o and §83f StateCat-relevant; §66v, §70x, §72, §79c and §82c are about the watch. The dedup triple and the swap-blindness reproduction leave this plan for the watch backlog.
+- **Work (a), §66o:** Every count in CLI output says what it counts and what it cannot see. Example: `status` says `Decided: 1` counts STATE.md only, so archived items are not in it and hand-deleted items are reported separately as `missing`. Additive wording only (ground rule 2).
+- **Work (b), §83f:** The ID ledger's expected set gets a history that an in-place edit cannot rewrite quietly. Every change to `seen_ids` (growth at `check`, removal at `check --accept-missing`) is also appended, with time and reason, to an append-only `.statecat/ledger-history.jsonl`. `check` compares the receipt's `seen_ids` with the history; if IDs left the receipt with no `accept-missing` line in the history, it warns that the ledger was edited. A missing or broken history means `unknown`, as today.
+- **Acceptance:** (a) every count line in `status` names its scope, and a test checks each line. (b) Test: delete an item by hand, run `check`, hand-edit `last-check.json` to drop the ID, run `check` again: it warns that the ledger was edited, naming the ID. With `--accept-missing` instead, no warning. Each gets a falsifier entry.
 
 ---
 
@@ -260,10 +274,10 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 
 These are not the implementer's call. Build the tests, then stop and ask.
 
-1. **Sixth bucket?** Does a wait on neither a human nor others (timer, external event) get its own bucket, or does it go in *Waiting on others* with `resolves when <the event>`? (Phase 3.3)
+1. **Sixth bucket?** The scope check settles part of this: §1 names all five buckets, both waiting buckets included, and still says the wait fits none, because it is experience, not work. But §2 asks for a tag "without turning it into another checkbox", and §85l says the duration is the part of a wait that stays legible. **Recommendation: no sixth bucket.** Add the idle tag, and record how long a wait lasted when it closes. Your call. (Phase 3.3)
 2. **Confidence:** StateCat has none today. Add it as a new optional field, or drop Phase 1.4? (Phase 1.4)
 3. **Strict mode default:** stay off by default forever, or flip it on at a future major version?
-4. **Phase 0.0 scope check** needs `statecat-feedback.md`, which is not in the repo. Run it where the file lives, or share the file with the implementer.
+4. ~~Phase 0.0 scope check needs the feedback file.~~ Done in rev 3 from the Nov 28 file.
 5. **Which challengeability fields travel with the project?** `.statecat/` is local, so a rejected alternative kept only there is lost on another machine. Proposal: the rejected alternative goes in the item's text (`..., not X because Y`), the rest stays local. (Phase 1.1)
 
 ## Suggested order and dependencies
