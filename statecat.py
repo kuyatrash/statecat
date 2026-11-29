@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.7.0: one living project state, readable by any agent in one read.
+"""StateCat v1.8.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -272,7 +272,7 @@ def recheck_count(state, item):
 # Sources: Moltbook feedback sections 85, 85b, 79d (challengeability),
 # 80, 78d, 79 (three kinds of expiry), 85h, 76i, 65j (confidence).
 FIELD_RE = re.compile(
-    r"^\s+- (evidence|not checked|wrong if|over|confidence|valid until|checkable until): (.*?)\s*$"
+    r"^\s+- (evidence|not checked|wrong if|over|confidence|valid until|checkable until|idle|waited): (.*?)\s*$"
 )
 CHALLENGE_FIELDS = ("evidence", "not checked", "wrong if", "over")
 BECAUSE_RE = re.compile(r"\bbecause\b", re.IGNORECASE)
@@ -948,6 +948,10 @@ def warnings_for(state, archive, directory=None):
             continue
         if item.line_index in reviewed:
             continue
+        if item_fields(state, item).get("idle"):
+            # An idle wait is the waiting itself, not work left
+            # undone: never flagged as stale (feedback 1, 2, 75b).
+            continue
         age = item_age_days(item, today)
         if age is None or age <= config["stale_days"]:
             continue
@@ -973,6 +977,14 @@ def warnings_for(state, archive, directory=None):
                 "now in neither %s nor %s; restore it, or run check "
                 "--accept-missing if it was removed on purpose"
                 % (item_id, STATE, ARCHIVE)
+            )
+    # 1.8.0: an ID that left the ledger with no accept record means
+    # the ledger itself was edited (feedback 83f).
+    if directory:
+        for item_id in ledger_edited_ids(directory):
+            warnings.append(
+                "ledger-edited: #%d was seen at an earlier check and left the ID ledger "
+                "with no accept record; the ledger was edited" % item_id
             )
     # 1.6.0: confidence and validity. Reports only: never a reason to
     # block a write, and never a prompt to act on the item.
@@ -3175,6 +3187,9 @@ def cmd_status(args):
         print("Expired claims: %d" % len(expired))
     if unverifiable:
         print("Unverifiable claims: %d" % len(unverifiable))
+    idle = [item for item in state.items if item.bucket in WAITING_BUCKETS and item_fields(state, item).get("idle")]
+    if idle:
+        print("Idle waits: %d (not counted as work, never stale)" % len(idle))
     longest = None
     for item in state.items:
         if item.bucket in WAITING_BUCKETS and item.item_id is not None:
@@ -3412,6 +3427,11 @@ def cmd_add(args):
             return 1
         text = with_review(text, review)
     extra, confidence = new_item_fields_or_fail(args, bucket)
+    if getattr(args, "idle", False):
+        if bucket not in WAITING_BUCKETS:
+            sys.stderr.write("error: --idle only applies to Waiting on human and Waiting on others\n")
+            return 1
+        extra.append(IDLE_LINE)
     new_id = state.next_id(archive, ledger_ids(directory))
     take_snapshot(directory, "pre-write")
     state.set_last_id(new_id)
@@ -3446,6 +3466,8 @@ def _move_impl(directory, state, archive, item, bucket, new_text=None):
     old_index = item.line_index
     ending = item.ending
     block = item_block_lines(state, item)
+    if item.bucket in WAITING_BUCKETS and bucket not in WAITING_BUCKETS:
+        block.append([waited_line(item), ending or state.dominant_ending()])
     if new_text is not None:
         item.text = new_text
     new_content = item.render()
@@ -3749,6 +3771,8 @@ def cmd_archive(args):
     state, archive = read_state_and_archive(directory)
     item = find_item_or_fail(state, item_id)
     block = item_block_lines(state, item)
+    if item.bucket in WAITING_BUCKETS:
+        block.append([waited_line(item), item.ending or state.dominant_ending()])
     append_block_to_archive(archive, block)
     atomic_write(os.path.join(directory, ARCHIVE), archive.lines)
     state, _archive = read_state_and_archive(directory)
@@ -4005,10 +4029,16 @@ def cmd_annotate(args):
     item_id, item = item_or_fail_for_fields(state, args)
     added = challenge_lines_from_args(args, dated=True)
     dated = validity_args_or_fail(args, item.bucket)
+    if getattr(args, "idle", False):
+        if item.bucket not in WAITING_BUCKETS:
+            sys.stderr.write("error: --idle only applies to waiting items; #%d is in %s\n" % (item_id, item.bucket))
+            return 1
+        if not item_fields(state, item).get("idle"):
+            added.append(IDLE_LINE)
     if not added and not dated:
         sys.stderr.write(
             "error: annotate needs at least one of --evidence, --not-checked, --wrong-if, "
-            "--over, --valid-until, --checkable-until\n"
+            "--over, --valid-until, --checkable-until, --idle\n"
         )
         return 1
     take_snapshot(directory, "pre-write")
@@ -4464,6 +4494,155 @@ def run_recorded(directory, args):
             del PENDING_WRITES[:]
 
 
+# --- 1.8.0: three-valued reads, census, and waits ----------------------
+# Feedback 71d, 72f, 76, 61 (found / not-found / no-reading), 82, 82a,
+# 84a, 30, 76l (absence needs a census), 83f (an editable witness), 1,
+# 2, 75b, 85l (the empty interval and the idle tag).
+LEDGER_HISTORY = os.path.join(".statecat", "ledger-history.jsonl")
+IDLE_LINE = "  - idle: waiting with nothing to do until it resolves"
+
+
+def ledger_history(directory):
+    """(ids ever seen, ids accepted as removed) from the append-only
+    ledger history, or (None, None) when there is no history."""
+    if not os.path.exists(os.path.join(directory, LEDGER_HISTORY)):
+        return None, None
+    seen, accepted = set(), {}
+    for entry in read_jsonl(directory, LEDGER_HISTORY):
+        ids = [item_id for item_id in entry.get("ids") or [] if isinstance(item_id, int) and not isinstance(item_id, bool)]
+        if entry.get("event") == "seen":
+            seen.update(ids)
+        elif entry.get("event") == "accepted":
+            for item_id in ids:
+                accepted[item_id] = entry
+    return seen, accepted
+
+
+def ledger_edited_ids(directory):
+    """IDs the history saw and never accepted as removed that are not
+    on the ledger any more: the ledger was edited in place."""
+    seen, accepted = ledger_history(directory)
+    if seen is None or read_check_receipt(directory) is None:
+        return []
+    return sorted(seen - set(accepted) - ledger_ids(directory))
+
+
+def waited_line(item, today=None):
+    """How long a wait lasted, written when it leaves a waiting bucket:
+    the interval is the part of a wait that stays legible (85l)."""
+    today = today or date.today()
+    if not reliable_date(item):
+        return "  - waited: unknown (the start date is not known)"
+    days = (today - date.fromisoformat(item.item_date)).days
+    return "  - waited: %d day%s (%s to %s)" % (days, "" if days == 1 else "s", item.item_date, today.isoformat())
+
+
+def find_report(directory, item_id):
+    """One of three readings for an item: found, not-found (looked in
+    both files; with what is known about why), or no-reading (could
+    not look). Never a bare yes or no."""
+    data = read_state_bytes(directory)
+    unreadable = [filename for filename in (STATE, ARCHIVE) if data.get(filename) is None]
+    state, archive = _parse_pair(directory, data)
+    for parsed in (state, archive):
+        item = parsed.find(item_id)
+        if item is not None:
+            return {"id": item_id, "result": "found", "bucket": item.bucket,
+                    "file": os.path.basename(parsed.path), "why": None}
+    if unreadable:
+        return {"id": item_id, "result": "no-reading", "bucket": None, "file": None,
+                "why": "%s cannot be read here" % " and ".join(unreadable)}
+    seen, accepted = ledger_history(directory)
+    tombstone = tombstones_by_id(directory).get(item_id)
+    if tombstone is not None:
+        why = "erased: tombstone from %s by %s (%s)" % (
+            tombstone.get("time", "?"), tombstone.get("signer", "?"), tombstone.get("reason") or "no reason given")
+    elif item_id in ledger_ids(directory):
+        why = "missing: an earlier check saw it and no tombstone explains it"
+    elif accepted and item_id in accepted:
+        why = "removed on purpose: accepted %s" % accepted[item_id].get("time", "?")
+    elif state.last_id is not None and item_id > state.last_id:
+        why = "never issued: Last ID used is #%d" % state.last_id
+    else:
+        why = "issued, but no check on this machine saw it, so whether it was erased or never written is unknown"
+    return {"id": item_id, "result": "not-found", "bucket": None, "file": None, "why": why}
+
+
+def tombstones_by_id(directory):
+    """{item id: tombstone}; filled in by Phase 4."""
+    return {}
+
+
+def cmd_find(args):
+    directory = require_root()
+    item_id = parse_id(args.item)
+    if item_id is None:
+        sys.stderr.write("error: bad item id %r\n" % args.item)
+        return 1
+    report = find_report(directory, item_id)
+    report["seat"] = "this machine's files and records"
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["result"] == "found":
+        print("found: #%d in %s (%s)" % (item_id, report["bucket"], report["file"]))
+    elif report["result"] == "not-found":
+        print("not-found: #%d is in neither %s nor %s; %s" % (item_id, STATE, ARCHIVE, report["why"]))
+    else:
+        print("no-reading: #%d: %s" % (item_id, report["why"]))
+    if report["result"] == "found":
+        record_read(directory, "find", [item_id])
+    return {"found": 0, "not-found": 1, "no-reading": 2}[report["result"]]
+
+
+def snapshot_holding(directory, item_id):
+    """Newest snapshot that still holds an item, or None."""
+    for name, _kind, path in reversed(list_snapshots(directory)):
+        data = {}
+        for filename in (STATE, ARCHIVE):
+            try:
+                with open(os.path.join(path, filename), "rb") as handle:
+                    data[filename] = handle.read()
+            except OSError:
+                data[filename] = None
+        if read_back(data, item_id) is not None:
+            return name
+    return None
+
+
+def cmd_census(args):
+    """Count what should be there against what is, and file each gap
+    with whether a reader here can repair it."""
+    directory = require_root()
+    state, archive = read_state_and_archive(directory)
+    receipt = read_check_receipt(directory)
+    expected = ledger_ids(directory)
+    present = present_ids(state, archive)
+    missing = sorted(expected - present)
+    edited = ledger_edited_ids(directory)
+    _seen, accepted = ledger_history(directory)
+    when = receipt.get("time") if receipt else None
+    print("census: expected %d (the ID ledger as of %s), present %d, missing %d, closed on purpose %d, ledger-edited %d"
+          % (len(expected), when or "no check yet", len(present), len(missing), len(accepted or {}), len(edited)))
+    if receipt is None:
+        print("census: no-reading: no check has run here, so there is no expected set; run check first")
+        return 0
+    absences = []
+    for item_id in missing + edited:
+        snapshot = snapshot_holding(directory, item_id)
+        kind = "missing" if item_id in missing else "ledger-edited"
+        if snapshot:
+            absences.append((0, "absence: #%d %s; reader-repairable: restore %s holds it" % (item_id, kind, snapshot)))
+        else:
+            absences.append((1, "absence: #%d %s; not reader-repairable: no snapshot here holds it" % (item_id, kind)))
+    for _rank, line in sorted(absences):
+        print(line)
+    for item_id in sorted(accepted or {}):
+        entry = accepted[item_id]
+        print("closed: #%d accepted as removed %s by %s (%s)" % (
+            item_id, entry.get("time", "?"), entry.get("agent", "?"), entry.get("because") or "no reason given"))
+    return 0
+
+
 CHECK_RECEIPT = os.path.join(".statecat", "last-check.json")
 
 
@@ -4583,14 +4762,19 @@ def missing_ids(directory, state, archive):
     return sorted(ledger_ids(directory) - present_ids(state, archive))
 
 
-def accept_missing_ids(directory, state, archive):
+def accept_missing_ids(directory, state, archive, because=None):
     """Drop missing IDs from the ledger, for items removed on purpose.
     Returns the IDs dropped. They stay retired: the Last ID used
-    counter is already past them."""
+    counter is already past them. The acceptance is appended to the
+    ledger history, so a later check can tell an accepted removal from
+    an edited ledger."""
     gone = missing_ids(directory, state, archive)
     receipt = read_check_receipt(directory)
     if not gone or receipt is None:
         return gone
+    append_jsonl(directory, LEDGER_HISTORY, {
+        "time": _now_iso(), "event": "accepted", "ids": gone, "agent": agent_id(), "because": because,
+    })
     receipt["seen_ids"] = sorted(present_ids(state, archive))
     path = os.path.join(directory, CHECK_RECEIPT)
     try:
@@ -4612,6 +4796,14 @@ def write_check_receipt(directory, problems, warnings, state, archive):
         result = "warnings"
     else:
         result = "clean"
+    old_seen = ledger_ids(directory)
+    if not os.path.exists(os.path.join(directory, LEDGER_HISTORY)):
+        # First check with a history: the baseline is everything known.
+        newly_seen = old_seen | present_ids(state, archive)
+    else:
+        newly_seen = present_ids(state, archive) - old_seen
+    if newly_seen:
+        append_jsonl(directory, LEDGER_HISTORY, {"time": _now_iso(), "event": "seen", "ids": sorted(newly_seen)})
     data = {
         "time": datetime.now().astimezone().isoformat(timespec="seconds"),
         "result": result,
@@ -4641,7 +4833,7 @@ def cmd_check(args):
     directory = require_root()
     state, archive = read_state_and_archive(directory)
     if getattr(args, "accept_missing", False):
-        accepted = accept_missing_ids(directory, state, archive)
+        accepted = accept_missing_ids(directory, state, archive, getattr(args, "because", None))
         if accepted:
             print(
                 "accepted %d missing item ID(s): %s"
@@ -4947,7 +5139,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.7.0: one living project state, readable by any agent "
+            "StateCat v1.8.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -4995,6 +5187,7 @@ def build_parser():
     p.add_argument("--since", help="Date it happened or the wait began (YYYY-MM-DD, not in the future), when you record it later; the line also says when it was recorded")
     add_challenge_arguments(p)
     p.add_argument("--confidence", metavar="PERCENT", help="Confidence, 0-100; needs --because or --evidence")
+    p.add_argument("--idle", action="store_true", help="Waiting items: a wait with nothing to do, not counted as work")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("move", help="Move an item to another bucket by ID")
@@ -5028,8 +5221,17 @@ def build_parser():
     p = sub.add_parser("annotate", help="Add what would prove an item wrong: evidence, not checked, wrong if, over")
     p.add_argument("item", help="Item ID, e.g. 12")
     add_challenge_arguments(p)
+    p.add_argument("--idle", action="store_true", help="Waiting items: mark the wait idle, not counted as work")
     p.add_argument("--owner-approved", action="store_true", help="Required for a parked item")
     p.set_defaults(func=cmd_annotate)
+
+    p = sub.add_parser("find", help="Say whether an item is found, not found (and why), or could not be read")
+    p.add_argument("item", help="Item ID, e.g. 12")
+    p.add_argument("--json", action="store_true", help="Print the reading as JSON")
+    p.set_defaults(func=cmd_find)
+
+    p = sub.add_parser("census", help="Count the IDs that should exist against the ones that do, and file each gap")
+    p.set_defaults(func=cmd_census)
 
     p = sub.add_parser("confidence", help="Set an item's confidence; raising it needs --because (new evidence)")
     p.add_argument("item", help="Item ID, e.g. 12")
@@ -5070,6 +5272,7 @@ def build_parser():
     p.add_argument("--fix-ids", dest="fix_ids", action="store_true", help="Alias for --fix")
     p.add_argument("--accept-missing", dest="accept_missing", action="store_true",
                    help="Stop reporting IDs that an earlier check saw and that were removed on purpose")
+    p.add_argument("--because", help="With --accept-missing: why they were removed, kept in the ledger history")
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("restore", help="Restore a paired snapshot of both files")
@@ -5128,7 +5331,7 @@ def main(argv=None):
     if args.command in (
         "add", "move", "update", "recheck", "supersede", "archive", "compact",
         "annotate", "confidence",
-        "show", "status", "search", "check", "diff", "audit", "verify",
+        "show", "status", "search", "check", "diff", "audit", "verify", "find", "census",
     ):
         directory = require_root()
         with project_lock(directory):

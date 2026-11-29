@@ -140,7 +140,7 @@ class Phase1Test(unittest.TestCase):
         self.assertEqual(self.reads()[3]["ids"], [2])
         last = self.shown(2)["last_read"]
         self.assertEqual(last["reader"], "agent-b")
-        self.assertEqual(last["version"], "1.7.0")
+        self.assertEqual(last["version"], "1.8.0")
 
     def test_s85a_no_recorded_read_is_reported_not_called_never_read(self):
         self.ok("add", "Open", "One")
@@ -158,7 +158,7 @@ class Phase1Test(unittest.TestCase):
         receipt["version"] = "1.5.5"
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(receipt, handle)
-        self.assertIn("Last check was by StateCat 1.5.5, not 1.7.0: run check again", self.ok("status").stdout)
+        self.assertIn("Last check was by StateCat 1.5.5, not 1.8.0: run check again", self.ok("status").stdout)
         self.assertFalse(json.loads(self.ok("show", "--json").stdout)["last_check"]["same_version"])
 
     def test_unwritable_or_broken_read_log_never_fails_a_read(self):

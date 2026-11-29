@@ -119,3 +119,21 @@ one per line, in any order.
 - Falsifier: tests.test_phase2.Phase2Test.test_every_write_leaves_a_receipt
 - Fires when: writes are not captured.
 - Mutant: writes-uncaptured
+
+## F17: Could not look is never reported as looked and absent
+- Claim: `find` gives one of three readings, found, not-found, or no-reading, and reports a file it cannot read as no-reading, exit code 2 (feedback 72f, 71d).
+- Falsifier: tests.test_phase3.Phase3Test.test_s72f_find_has_three_readings_never_a_bare_boolean
+- Fires when: an unreadable file is treated as an empty one.
+- Mutant: unreadable-reads-as-empty
+
+## F18: An edited ID ledger is caught
+- Claim: an ID the append-only ledger history saw, never accepted as removed, that is no longer on the ledger is reported as `ledger-edited` on every check (feedback 83f).
+- Falsifier: tests.test_phase3.Phase3Test.test_s83f_an_edited_ledger_is_caught_by_its_history
+- Fires when: the ledger history is never consulted.
+- Mutant: history-ignored
+
+## F19: An idle wait is never flagged as stale
+- Claim: a waiting item marked idle is not counted as work and never reported as stale (feedback 1, 2).
+- Falsifier: tests.test_phase3.Phase3Test.test_s2_idle_wait_is_never_stale_and_not_counted_as_work
+- Fires when: the idle line is not read as idle.
+- Mutant: idle-unmarked

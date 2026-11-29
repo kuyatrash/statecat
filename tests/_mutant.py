@@ -168,6 +168,26 @@ def _writes_uncaptured(sc):
     sc.capture_write = lambda filename, data: None
 
 
+def _unreadable_reads_as_empty(sc):
+    """A file that cannot be read is treated as an empty one."""
+    original = sc.read_state_bytes
+
+    def read_state_bytes(directory):
+        return {name: (data if data is not None else b"") for name, data in original(directory).items()}
+
+    sc.read_state_bytes = read_state_bytes
+
+
+def _history_ignored(sc):
+    """The ledger history is never consulted."""
+    sc.ledger_history = lambda directory: (None, None)
+
+
+def _idle_unmarked(sc):
+    """--idle writes a line that the parser does not read as idle."""
+    sc.IDLE_LINE = "  - note: idle"
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -186,6 +206,9 @@ MUTANTS = {
     "verify-without-reading": _verify_without_reading,
     "served-assumed": _served_assumed,
     "writes-uncaptured": _writes_uncaptured,
+    "unreadable-reads-as-empty": _unreadable_reads_as_empty,
+    "history-ignored": _history_ignored,
+    "idle-unmarked": _idle_unmarked,
 }
 
 

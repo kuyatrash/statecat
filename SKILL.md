@@ -88,6 +88,16 @@ SessionStart hook to `.claude/settings.json` that runs `show` and
 - Set `STATECAT_AGENT` to your agent's name if you can, so receipts
   and read stamps say who wrote and who read.
 
+## Absence and waiting
+
+- Ask `find ID` before saying an item does not exist. `not-found` and
+  `no-reading` are different answers: no-reading means nobody could
+  look.
+- `ledger-edited` from `check` means the list of known IDs was changed
+  by hand. Report it once; do not repair the ledger yourself.
+- Mark a wait `--idle` only when the owner says there is nothing to do
+  but wait. Never chase an idle wait.
+
 ## IDs, dates, and moves
 
 - Every item has a plain-number ID, for example #12, from a single
