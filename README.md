@@ -589,6 +589,10 @@ dropped rather than done is archived with its own line: `archive ID
 actions: N`). `compact --because TEXT` files a reason for every claim
 it moves out of STATE.md in its receipt.
 
+Receipts, stamps, tombstones and the other records in `.statecat/` are
+local and unsigned: they catch accidents and silent drift, not a
+determined forger who can write that folder.
+
 ## Configuration
 
 `.statecat/config` is a JSON file that tunes the defaults:

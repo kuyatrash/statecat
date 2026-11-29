@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.13.1 — 2026-11-28
+
+Phase 9 of the feedback fix plan: security review closure
+(`docs/reviews/phase9-security-closure.md`).
+
+- Fix: an agent name (`STATECAT_AGENT` / `STATECAT_READER`) with a
+  line break could inject a heading or an item into STATE-ARCHIVE.md
+  through `archive --ended-by-silence`. Control characters now become
+  `?` (falsifier F27).
+- Hardening: the read-only `git` calls behind `verify` run with
+  fsmonitor off, no prompts and no stdin.
+- Test added for SC-05 (read-only commands wait for the lock), which
+  had none.
+
 ## 1.13.0 — 2026-11-28
 
 Phase 8 of the feedback fix plan: decision records and the dropped

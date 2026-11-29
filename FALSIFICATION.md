@@ -179,3 +179,9 @@ one per line, in any order.
 - Falsifier: tests.test_phase8.Phase8Test.test_s79d_audit_lists_each_decision_with_its_rejected_alternative
 - Fires when: decisions read as naming no alternative.
 - Mutant: alternatives-hidden
+
+## F27: An agent name cannot forge file structure
+- Claim: `STATECAT_AGENT` / `STATECAT_READER` lose every control character before they are written anywhere, so a name with a line break cannot inject a heading or an item (Phase 9 closure, same class as SC-01).
+- Falsifier: tests.test_phase9.Phase9Test.test_p9_01_an_agent_name_cannot_forge_file_structure
+- Fires when: agent names keep their control characters.
+- Mutant: agent-name-unsanitized

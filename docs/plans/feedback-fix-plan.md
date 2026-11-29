@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0, Phase 7 in 1.12.0, Phase 8 in 1.13.0. Phase 9 is the review closure in docs/reviews/.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0, Phase 7 in 1.12.0, Phase 8 in 1.13.0, Phase 9 (review closure) in 1.13.1: see docs/reviews/phase9-security-closure.md. All phases built.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
