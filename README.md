@@ -163,7 +163,7 @@ Since 1.6.0 every item also has `challenge`, `confidence`,
 `validity`, `provenance` and `last_read` (see "What would prove it
 wrong" below).
 `status` prints a compact
-summary: bucket counts, waiting items due for review, stale
+summary (since 1.12.0 with a `Scope:` line saying what its counts cover): bucket counts, waiting items due for review, stale
 waiting items, the longest current wait, Last ID used, when
 `check` last ran, file size, and the check result. `search` finds items by
 case-insensitive text, including wrapped continuation lines, with

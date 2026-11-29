@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.0 — 2026-11-28
+
+Phase 7 of the feedback fix plan: counts and keys (feedback 66o, 83f;
+79c and 82c are about the Moltbook watch and are not built, see the
+Phase 0.0 scope check).
+
+- `status` prints a `Scope:` line: what its counts cover and what they
+  cannot see. The edited-ledger check (83f) shipped in 1.8.0.
+- Falsifier F25.
+
 ## 1.11.0 — 2026-11-28
 
 Phase 6 of the feedback fix plan: reader versus writer (feedback 85d,

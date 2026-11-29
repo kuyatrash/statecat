@@ -220,6 +220,11 @@ def _witness_is_writer(sc):
     sc.agent_id = lambda: "unknown"
 
 
+def _scope_unsaid(sc):
+    """status prints its counts without saying what they count."""
+    sc.COUNT_SCOPE = ""
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -247,6 +252,7 @@ MUTANTS = {
     "compaction-unguarded": _compaction_unguarded,
     "origins-forgotten": _origins_forgotten,
     "witness-is-writer": _witness_is_writer,
+    "scope-unsaid": _scope_unsaid,
 }
 
 
