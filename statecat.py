@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.11.0: one living project state, readable by any agent in one read.
+"""StateCat v1.12.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -3167,6 +3167,14 @@ def cmd_show(args):
     return 0
 
 
+# Every count travels with what it counted and what it cannot see (66o).
+COUNT_SCOPE = (
+    "Scope: bucket counts are items in STATE.md; Archived is STATE-ARCHIVE.md; "
+    "items deleted by hand, erased or never issued are in neither; "
+    "counts marked (this machine) come from local records"
+)
+
+
 def cmd_status(args):
     directory = require_root()
     state, archive = read_state_and_archive(directory)
@@ -3183,6 +3191,8 @@ def cmd_status(args):
     print("StateCat status: %s" % (project_name(state) or "Unnamed project"))
     print(", ".join("%s: %d" % (bucket, counts[bucket]) for bucket in BUCKETS))
     print("Archived: %d" % len(archive.items))
+    if COUNT_SCOPE:
+        print(COUNT_SCOPE)
     if due:
         print("Waiting items due for review: %d" % len(due))
     if stale:
@@ -5361,7 +5371,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.11.0: one living project state, readable by any agent "
+            "StateCat v1.12.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )

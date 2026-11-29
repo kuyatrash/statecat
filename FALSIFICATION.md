@@ -167,3 +167,9 @@ one per line, in any order.
 - Falsifier: tests.test_phase6.Phase6Test.test_s41_a_witness_cannot_be_the_writer
 - Fires when: verify cannot tell who is reading.
 - Mutant: witness-is-writer
+
+## F25: A count travels with what it counted
+- Claim: `status` says what its counts cover and what they cannot see, and local counts say "(this machine)" (feedback 66o).
+- Falsifier: tests.test_phase7.Phase7Test.test_s66o_every_count_says_what_it_counts
+- Fires when: status prints its counts without a scope.
+- Mutant: scope-unsaid

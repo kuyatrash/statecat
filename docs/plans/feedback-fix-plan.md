@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0, Phase 7 in 1.12.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -246,6 +246,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Gate (passed in rev 3):** Phase 0.0 tagged §66o and §83f StateCat-relevant; §66v, §70x, §72, §79c and §82c are about the watch. The dedup triple and the swap-blindness reproduction leave this plan for the watch backlog.
 - **Work (a), §66o:** Every count in CLI output says what it counts and what it cannot see. Example: `status` says `Decided: 1` counts STATE.md only, so archived items are not in it and hand-deleted items are reported separately as `missing`. Additive wording only (ground rule 2).
 - **Work (b), §83f:** The ID ledger's expected set gets a history that an in-place edit cannot rewrite quietly. Every change to `seen_ids` (growth at `check`, removal at `check --accept-missing`) is also appended, with time and reason, to an append-only `.statecat/ledger-history.jsonl`. `check` compares the receipt's `seen_ids` with the history; if IDs left the receipt with no `accept-missing` line in the history, it warns that the ledger was edited. A missing or broken history means `unknown`, as today.
+- **Built (1.12.0):** (a) a `Scope:` line in `status`, plus "(this machine)" on local counts; the existing count lines keep their shape (ground rule 2). (b) shipped in 1.8.0 as the ledger history. No code identifies items by count: they are keyed by ID, and a test with equal counts and different items proves it.
 - **Acceptance:** (a) every count line in `status` names its scope, and a test checks each line. (b) Test: delete an item by hand, run `check`, hand-edit `last-check.json` to drop the ID, run `check` again: it warns that the ledger was edited, naming the ID. With `--accept-missing` instead, no warning. Each gets a falsifier entry.
 
 ---
