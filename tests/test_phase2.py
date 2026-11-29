@@ -96,7 +96,7 @@ class Phase2Test(unittest.TestCase):
     def test_s83d_states_are_reached_in_order_by_different_seats(self):
         self.ok("add", "Open", "Bake")
         status = self.ok("status").stdout
-        self.assertIn("Receipts with no reading: 1 (run verify)", status)
+        self.assertIn("Receipts with no reading: 1 (this machine; run verify)", status)
         first = self.ok("verify", "--owner-approved").stdout
         # Served in this run, so the owner cannot also verify it in this run.
         self.assertIn("R2 add: read-back (cli-second-run) #1; served=yes published=n/a (not a git repo) verified=no", first)

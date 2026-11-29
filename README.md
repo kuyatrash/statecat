@@ -566,6 +566,19 @@ written by:
 missing with no tombstone. `check` prints `dangling:` for an item that
 mentions an #ID found in neither file.
 
+## Who wrote it, who read it
+
+Since 1.11.0 every item in `show --json` has an `origin`: `recorded`,
+with its writer and receipt, when a receipt on this machine wrote its
+exact current text; otherwise `testimony` (hand-written, written on
+another machine, or changed since), with why. `find` says the same.
+A witness must not be the writer: `verify` warns when the agent
+reading a receipt back (`STATECAT_AGENT`) is the one that wrote it,
+and `verify --strict` refuses to stamp such a read-back served. Each
+item also has `unread_since_write`: true when it was written after its
+last recorded read, so nobody has read the current version; `status`
+counts those.
+
 ## Configuration
 
 `.statecat/config` is a JSON file that tunes the defaults:

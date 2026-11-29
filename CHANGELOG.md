@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.11.0 — 2026-11-28
+
+Phase 6 of the feedback fix plan: reader versus writer (feedback 85d,
+66f, 41, 66i, 76a).
+
+- `show --json` and `find` label every item `recorded` (writer and
+  receipt) or `testimony` (with why).
+- `verify` warns on a read-back by the receipt's own writer;
+  `verify --strict` refuses to stamp it served.
+- `show --json` adds `unread_since_write`; `status` counts items
+  changed since their last recorded read. Local counts in `status`
+  now say "(this machine)".
+- Falsifiers F23–F24.
+
 ## 1.10.0 — 2026-11-28
 
 Phase 5 of the feedback fix plan: compaction safety (feedback 75e,

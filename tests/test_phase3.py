@@ -52,7 +52,8 @@ class Phase3Test(unittest.TestCase):
     def test_s72f_find_has_three_readings_never_a_bare_boolean(self):
         self.ok("add", "Open", "Bake")
         found = run_cli(self.dir, "find", "1")
-        self.assertEqual((found.returncode, found.stdout.strip()), (0, "found: #1 in Open (STATE.md)"))
+        self.assertEqual(found.returncode, 0)
+        self.assertTrue(found.stdout.startswith("found: #1 in Open (STATE.md); recorded by unknown (R2)"), found.stdout)
         never = run_cli(self.dir, "find", "9")
         self.assertEqual(never.returncode, 1)
         self.assertIn("not-found: #9 is in neither STATE.md nor STATE-ARCHIVE.md; never issued", never.stdout)
