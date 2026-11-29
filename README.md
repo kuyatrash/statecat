@@ -480,6 +480,35 @@ never changes the item's own line. Parked items need
   version, `status` says so: what an older version checked is not
   checked under the new rules.
 
+## Receipts and verify
+
+What a command prints ("added #5") is its own word, so it proves
+nothing. Since 1.7.0 every write also leaves a receipt in
+`.statecat/receipts.jsonl`: which items it meant to change and how
+it meant to leave them, captured before it wrote, plus who wrote it
+(`STATECAT_AGENT`). `verify` is the second reader. It reads each
+item back from disk with its own reader, not the one that wrote it,
+and grades every receipt:
+
+```
+R4 move #1: read-back (cli-second-run) #1; served=yes published=n/a (not a git repo) verified=no
+R5 add: contradicted; expected #2 in Open (STATE.md), found it in neither file
+no receipt: STATE.md changed after R5 and no receipt explains it
+```
+
+A receipt goes through four states, each stamped by a different seat
+in `.statecat/verifications.jsonl`: **exists** (the writer left it),
+**served** (a later `verify` read it back), **published** (the same
+lines are in git HEAD; n/a outside git), and **verified** (the owner
+ran `verify --owner-approved` after an earlier run had served it).
+None can be skipped, and the run that first reads a receipt back
+cannot also verify it. A receipt nobody has read back yet is its own
+state: `status` prints `Receipts with no reading: N`. `verify` exits
+1 when any receipt is contradicted: an item deleted or changed by
+hand after its write is never reported as a success. Receipts and
+stamps are local to one machine, and writes made by hand or before
+1.7.0 have none.
+
 ## Configuration
 
 `.statecat/config` is a JSON file that tunes the defaults:

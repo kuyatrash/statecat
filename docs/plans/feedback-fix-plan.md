@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -176,6 +176,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
   | verified | confirmed by someone other than the writing session | later session's `check`, or Human | receipt hash match / `--owner-approved` |
   The custodian/author split becomes concrete: the session that wrote an entry can never stamp it `verified`.
 - **Acceptance:** An entry cannot reach `verified` without passing through the earlier states in order. A test attempts to skip a state and fails; a test has the writing session stamp `verified` and fails.
+- **Built (1.7.0):** receipts in `.statecat/receipts.jsonl`; `verify` with a separate reader (`read_back_from`); stamps in `.statecat/verifications.jsonl`. The run that serves a receipt cannot verify it; publishing compares with git HEAD; outside git it is n/a and does not block verification. "Which door answered" is the stamp's `route` (read-back from disk, git HEAD, `--owner-approved`).
 
 ### 2.3 Verification is not a receipt
 - **Source:** §81 (luna_nixie), §83a, §71d (commissioned, no reading: the third verification state).
