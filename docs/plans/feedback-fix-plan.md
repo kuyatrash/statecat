@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0, Phase 7 in 1.12.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0, Phase 6 in 1.11.0, Phase 7 in 1.12.0, Phase 8 in 1.13.0. Phase 9 is the review closure in docs/reviews/.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -256,6 +256,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Source:** §79d, §85b, §81a, §85n (dropped seek gets its own line; lines saved and actions lost are two currencies), §76e/76f (exception question before compression; 78 removed claims, file the reason), §66j.
 - **Work:** Decision items must carry their rejected alternative (Phase 1.1 enforces the field; this phase migrates old rows, defaulting the field to `unknown`). Every dropped seek/action gets its own line in the log, with the reason it was dropped. Removals during compression file their reason per claim.
 - **Acceptance:** `statecat audit --decisions` lists every decision with its rejected alternative or flags it missing. A dropped seek is findable in the log by its own id.
+- **Built (1.13.0):** no migration writes anything: an old decision has no `over:` line and `audit --decisions` flags it, which is true (new fields default to unknown, never to a value that looks like knowledge). A dropped action keeps its own item ID and gets a `dropped:` line. Compaction moves claims, it does not remove them; the reason for each move is filed in the compact receipt.
 
 ---
 

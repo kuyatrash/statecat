@@ -107,6 +107,12 @@ SessionStart hook to `.claude/settings.json` that runs `show` and
 - A `dangling:` line means an item points at one that is gone. Mention
   it; do not rewrite the item yourself.
 
+## Decisions and dropped actions
+
+- When an Open action is abandoned, archive it with `--dropped
+  --because` and the owner's reason, so the next session does not pick
+  it up again or think it was done.
+
 ## IDs, dates, and moves
 
 - Every item has a plain-number ID, for example #12, from a single
