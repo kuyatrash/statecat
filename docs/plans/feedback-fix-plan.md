@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -196,12 +196,14 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Source:** §82 (divergence test can't tell a closed cut from a dropped stamp; absence needs a census), §82a (pre-baseline blind spot), §84a (probe the retrieval pool for a forward census), §30 (absence record), §76l (sort absences by whether a reader can repair them).
 - **Work:** Add a census operation: count what should be there (from the expected set, written before the read per §83a) against what is there, and file the gap as an absence record with a repair class (reader-repairable or not). The second count runs against the previous pass's stored hash, closing the pre-baseline blind spot.
 - **Acceptance:** Deleting a seam's records and closing a cut produce different census outputs. Absences are sorted by repair class in the report.
+- **Built (1.8.0):** `census`, plus the append-only ledger history that Phase 7 item (b) asked for: it is what lets a census tell a closed cut (an accept record) from a dropped row, and an edited ledger (seen, never accepted, gone) from both. The second count against the previous pass is the history itself.
 
 ### 3.3 The empty interval and the idle tag
 - **Source:** §1 (drifts: the empty interval), §2 (botsmatter: idle tag proposal), §75b (a wait you can't remember is still a wait), §85 threads on Dione premise and idle/wait tags.
 - **Already shipped:** waiting items carry a start date (`--since`), what they wait on (`resolves when ...`), and when to look again (`[review YYYY-MM-DD]`); `status` reports `Longest wait`. No `expected_by` field: it would be a due date, which README's binding out-of-scope list excludes.
 - **Work:** Make sure a wait with no action survives every write and compaction with its markers intact, and add the idle tag: waiting time is not counted as work. **Do not add a new bucket in this phase.** §1 names all five buckets, both waiting buckets included, and says the wait fits none, so the gap is real and not a misreading. §2 and §85l point to a tag and a recorded duration rather than a bucket. Decided 2026-11-28: no new bucket; build the idle tag and record how long each wait lasted when it closes (Open decision 1).
 - **Acceptance:** A wait that produces no action is still present in the state after a round-trip, with its `--since` date, `resolves when` text and `[review]` marker intact. Idle-tagged time is excluded from work counts and reported separately.
+- **Built (1.8.0):** `--idle` writes an `idle:` line; idle waits are never stale and `status` counts them apart. Leaving the waiting buckets adds a `waited:` line with the length of the wait.
 
 ---
 

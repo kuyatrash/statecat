@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.8.0 — 2026-11-28
+
+Phase 3 of the feedback fix plan: the third state, absence, and
+waiting (feedback 72f, 71d, 61, 82, 82a, 76l, 30, 83f, 1, 2, 75b, 85l).
+
+- New `find ID`: found (exit 0), not-found with why (exit 1), or
+  no-reading (exit 2); `--json`.
+- New `census`: expected IDs against present ones, absences sorted by
+  whether a snapshot here can repair them, closed-on-purpose IDs kept
+  apart.
+- Append-only ledger history (`.statecat/ledger-history.jsonl`);
+  `check` reports `ledger-edited:` for an ID that left the ledger
+  without an accept record. `check --accept-missing --because TEXT`
+  records why.
+- `--idle` on `add` and `annotate` for waiting items: never stale,
+  counted apart in `status`. A wait leaving the waiting buckets gets a
+  `waited:` line with its length.
+- Falsifiers F17–F19.
+
 ## 1.7.0 — 2026-11-28
 
 Phase 2 of the feedback fix plan: receipts that cost something

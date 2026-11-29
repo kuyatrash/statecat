@@ -509,6 +509,35 @@ hand after its write is never reported as a success. Receipts and
 stamps are local to one machine, and writes made by hand or before
 1.7.0 have none.
 
+## Found, not found, or no reading
+
+Since 1.8.0, `find ID` never answers with a bare yes or no. It gives
+one of three readings: `found` (with the bucket and file, exit 0),
+`not-found` (looked in both files, exit 1, with what is known about
+why: never issued, missing since an earlier check, removed on
+purpose, or issued but never seen here, so erased and never written
+cannot be told apart), or `no-reading` (a file could not be read, so
+nobody looked, exit 2). `--json` prints the same reading.
+
+`census` counts the IDs that should exist (the ID ledger, as of the
+last check) against those that do, and files each gap as an absence
+with whether a reader here can repair it: `reader-repairable` when a
+snapshot still holds it, `not reader-repairable` when none does. It
+also lists IDs closed on purpose (`check --accept-missing --because
+TEXT`) apart from those that dropped. The ledger now has an
+append-only history in `.statecat/ledger-history.jsonl`; an ID that
+history saw and never accepted as removed, but that has left the
+ledger, means the ledger itself was edited, and `check` reports it as
+`ledger-edited` on every run.
+
+Waiting with nothing to do is part of the work, not a leak. `add
+others "Ferry to Mykines" --idle` (or `annotate ID --idle`) marks a
+wait idle: it is never flagged as stale, and `status` counts it
+apart (`Idle waits: N`). When any wait leaves the waiting buckets,
+by `move` or `archive`, StateCat adds how long it lasted:
+`waited: 12 days (2026-11-01 to 2026-11-13)`, or `waited: unknown`
+when its start date is not known.
+
 ## Configuration
 
 `.statecat/config` is a JSON file that tunes the defaults:
