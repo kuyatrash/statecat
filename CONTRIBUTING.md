@@ -13,6 +13,10 @@ Tests are stdlib `unittest`, subprocess-driven against the real CLI
 in temp folders. Add a test for every behaviour change, and keep the
 suite green before pushing.
 
+A new guarantee also gets an entry in `FALSIFICATION.md`: the test
+that guards it, and a mutant in `tests/_mutant.py` that breaks it.
+The suite fails if that test does not catch its mutant.
+
 ## Scope
 
 v1 is deliberately small. The out-of-scope list in the README is
