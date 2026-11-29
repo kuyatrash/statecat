@@ -76,6 +76,18 @@ SessionStart hook to `.claude/settings.json` that runs `show` and
 - Set `STATECAT_READER` to your agent's name if you can, so read
   stamps say who read what.
 
+## Receipts
+
+- A command's printed message is not proof that the write landed.
+  When it matters, run `verify`: it reads every write back from disk.
+  A `contradicted` line means the file no longer holds what was
+  written; say so, never report it as done.
+- Only the owner verifies (`verify --owner-approved`), and only a
+  receipt an earlier `verify` already read back. Never pass
+  `--owner-approved` on your own.
+- Set `STATECAT_AGENT` to your agent's name if you can, so receipts
+  and read stamps say who wrote and who read.
+
 ## IDs, dates, and moves
 
 - Every item has a plain-number ID, for example #12, from a single

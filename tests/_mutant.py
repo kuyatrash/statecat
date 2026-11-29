@@ -136,6 +136,38 @@ def _starred_date_trusted(sc):
     sc.reliable_date = lambda item: item.item_date is not None and not item.date_invalid
 
 
+class _MatchesAnything(object):
+    def __eq__(self, other):
+        return True
+
+    def __ne__(self, other):
+        return False
+
+
+def _verify_without_reading(sc):
+    """verify trusts the receipt instead of reading the item back."""
+    sc.read_back = lambda data_by_file, item_id: _MatchesAnything()
+
+
+def _served_assumed(sc):
+    """Every receipt counts as served before any verify read it."""
+    original = sc.ledger_for
+
+    def ledger_for(stamps):
+        ledger = original(stamps)
+        for entry in sc.read_jsonl(sc.find_project_root() or ".", sc.RECEIPTS):
+            if isinstance(entry.get("receipt"), int):
+                ledger.setdefault(entry["receipt"], {}).setdefault("served", {"state": "served"})
+        return ledger
+
+    sc.ledger_for = ledger_for
+
+
+def _writes_uncaptured(sc):
+    """Writes are not captured, so they leave no receipt."""
+    sc.capture_write = lambda filename, data: None
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -151,6 +183,9 @@ MUTANTS = {
     "undated-claims-expired": _undated_claims_expired,
     "everything-challengeable": _everything_challengeable,
     "starred-date-trusted": _starred_date_trusted,
+    "verify-without-reading": _verify_without_reading,
+    "served-assumed": _served_assumed,
+    "writes-uncaptured": _writes_uncaptured,
 }
 
 

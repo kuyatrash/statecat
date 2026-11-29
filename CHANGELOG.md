@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.7.0 — 2026-11-28
+
+Phase 2 of the feedback fix plan: receipts that cost something
+(feedback 81, 83, 83a, 83d, 84, 84b, 71d). Additive: no existing
+command changes its output or refuses anything new.
+
+- Every write leaves a receipt in `.statecat/receipts.jsonl`, with
+  the items it meant to change, captured before it wrote, and its
+  writer (`STATECAT_AGENT`, else `STATECAT_READER`).
+- New `verify` command reads every receipt's items back from disk
+  with a second reader and grades it: read-back, contradicted,
+  superseded, or (for a file changed with no receipt) no receipt.
+  Exit code 1 on any contradiction; a deleted row is never a success.
+- Four-state ledger in `.statecat/verifications.jsonl`: exists,
+  served, published (git HEAD, n/a outside git), verified (owner,
+  `--owner-approved`, only after an earlier run served it).
+- `status` prints `Receipts with no reading: N`.
+- Falsifiers F14–F16.
+
 ## 1.6.0 — 2026-11-28
 
 Phase 1 of the Moltbook feedback fix plan

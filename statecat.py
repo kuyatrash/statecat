@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.6.0: one living project state, readable by any agent in one read.
+"""StateCat v1.7.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -440,7 +440,9 @@ class Item:
 class StateFile:
     """A parsed STATE.md or STATE-ARCHIVE.md, preserving raw lines."""
 
-    def __init__(self, path):
+    def __init__(self, path, data=None):
+        """Parse the file at path, or, when data (bytes) is given,
+        parse that as if it were the file's content."""
         self.path = path
         self.lines = []  # list of [content, ending]
         self.items = []  # list of Item
@@ -454,7 +456,12 @@ class StateFile:
         # First "> Last ID used:" line whose value is not a number:
         # set_last_id rewrites it in place instead of adding a second.
         self.malformed_last_id_index = None
-        if os.path.exists(path):
+        if data is not None:
+            import io
+            text = data.decode("utf-8-sig", errors="replace")
+            for content, ending in (split_ending(line) for line in io.StringIO(text, newline="").readlines()):
+                self.lines.append([content, ending])
+        elif os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8-sig", newline="") as handle:
                     raw = handle.readlines()
@@ -1095,6 +1102,17 @@ def _write_target(path):
     return path
 
 
+# What the running command means to write, captured before each state
+# file write, so its receipt holds an expected value that was written
+# before the result could be read (feedback 83a). See record_receipt.
+PENDING_WRITES = []
+
+
+def capture_write(filename, data):
+    if filename in (STATE, ARCHIVE):
+        PENDING_WRITES.append((filename, data))
+
+
 def atomic_write(path, lines):
     """Write lines ([content, ending] pairs) atomically: temp, then rename.
 
@@ -1103,6 +1121,7 @@ def atomic_write(path, lines):
     new file, so a restrictive file is never silently opened
     up by a rewrite."""
     import tempfile
+    capture_write(os.path.basename(path), "".join(content + ending for content, ending in lines).encode("utf-8"))
     path = _write_target(path)
     directory = os.path.dirname(path) or "."
     handle, tmp_path = tempfile.mkstemp(dir=directory, prefix=".statecat-tmp-")
@@ -3173,6 +3192,9 @@ def cmd_status(args):
     unread = [item for item in state.items if item.item_id is not None and item.item_id not in reads]
     if unread:
         print("Items with no recorded read: %d" % len(unread))
+    no_reading = receipts_with_no_reading(directory)
+    if no_reading:
+        print("Receipts with no reading: %d (run verify)" % len(no_reading))
     try:
         size = os.path.getsize(os.path.join(directory, STATE))
     except OSError:
@@ -3757,9 +3779,8 @@ def _now_iso():
 
 
 def reader_id():
-    """Who is reading: STATECAT_READER, else "unknown"."""
-    value = os.environ.get("STATECAT_READER", "").strip()
-    return value[:100] if value else "unknown"
+    """Who is reading: STATECAT_AGENT or STATECAT_READER, else unknown."""
+    return agent_id()
 
 
 def record_read(directory, command, ids):
@@ -4091,6 +4112,358 @@ def cmd_audit(args):
     return 0
 
 
+# --- 1.7.0: receipts and the four-state ledger -----------------------
+# Feedback 81, 83, 83a, 84, 81f, 83d, 84b, 83g, 71d. A command's
+# printed message ("added #5") is its own word and worth nothing as
+# proof. Every write instead leaves a receipt whose expected value is
+# what the command meant to write, captured before it wrote. A later,
+# separate `verify` run reads each item back from disk through its
+# own reader and compares. Each receipt then moves through four
+# states, each stamped by a different seat:
+#   exists     the receipt was written         seat: the writing agent
+#   served     a later verify read it back     seat: cli-second-run
+#   published  the same lines are in git HEAD  seat: git (n/a outside git)
+#   verified   the owner confirmed it          seat: human (--owner-approved)
+# All of it is local to this machine (.statecat/ is gitignored).
+RECEIPTS = os.path.join(".statecat", "receipts.jsonl")
+STAMPS = os.path.join(".statecat", "verifications.jsonl")
+LEDGER_STATES = ("exists", "served", "published", "verified")
+
+
+def agent_id():
+    """Who is acting: STATECAT_AGENT, else STATECAT_READER, else unknown."""
+    for name in ("STATECAT_AGENT", "STATECAT_READER"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value[:100]
+    return "unknown"
+
+
+def read_jsonl(directory, relative):
+    """Dict lines of a local log; bad lines are skipped."""
+    entries = []
+    try:
+        with open(os.path.join(directory, relative), "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+    except OSError:
+        return entries
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return entries
+
+
+def append_jsonl(directory, relative, entry):
+    path = os.path.join(directory, relative)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(entry, sort_keys=True) + "\n")
+        return True
+    except OSError as exc:
+        sys.stderr.write("note: could not append to %s (%s)\n" % (relative, exc.strerror or exc))
+        return False
+
+
+def item_blocks(parsed):
+    """{id: {"file", "bucket", "block"}}: each item's first line and
+    its continuation lines, as the parser sees them."""
+    result = {}
+    name = os.path.basename(parsed.path)
+    for item in parsed.items:
+        if item.item_id is None or item.item_id in result:
+            continue
+        indices = [item.line_index] + item.continuation_indices
+        result[item.item_id] = {
+            "file": name,
+            "bucket": item.bucket,
+            "block": "\n".join(parsed.lines[index][0] for index in indices),
+        }
+    return result
+
+
+def locations(state, archive):
+    found = item_blocks(archive)
+    found.update(item_blocks(state))
+    return found
+
+
+def read_state_bytes(directory):
+    data = {}
+    for filename in (STATE, ARCHIVE):
+        try:
+            with open(os.path.join(directory, filename), "rb") as handle:
+                data[filename] = handle.read()
+        except OSError:
+            data[filename] = None
+    return data
+
+
+def _parse_pair(directory, data):
+    return (
+        StateFile(os.path.join(directory, STATE), data.get(STATE) or b""),
+        StateFile(os.path.join(directory, ARCHIVE), data.get(ARCHIVE) or b""),
+    )
+
+
+def record_receipt(directory, command, before):
+    """After a write command: one receipt line naming every item whose
+    block the command meant to change, and how it meant to leave it
+    (None: meant to remove it from both files)."""
+    if not PENDING_WRITES:
+        return None
+    import hashlib
+    intended = dict(before)
+    for filename, data in PENDING_WRITES:
+        intended[filename] = data
+    old = locations(*_parse_pair(directory, before))
+    new = locations(*_parse_pair(directory, intended))
+    expected = {}
+    for item_id in sorted(set(old) | set(new)):
+        if old.get(item_id) != new.get(item_id):
+            expected[str(item_id)] = new.get(item_id)
+    existing = read_jsonl(directory, RECEIPTS)
+    number = 1 + max([entry.get("receipt", 0) for entry in existing if isinstance(entry.get("receipt"), int)] or [0])
+    written = sorted(set(filename for filename, _data in PENDING_WRITES))
+    entry = {
+        "receipt": number,
+        "time": _now_iso(),
+        "command": command,
+        "writer": agent_id(),
+        "version": VERSION,
+        "expected": expected,
+        "files": {filename: hashlib.sha256(intended[filename]).hexdigest() for filename in written},
+    }
+    append_jsonl(directory, RECEIPTS, entry)
+    return entry
+
+
+def read_back_from(data, filename, item_id):
+    """Find one item in a file's bytes without the main parser: a
+    second reader, so a read-back does not share the writer's code.
+    Returns {"file", "bucket", "block"} or None."""
+    if data is None:
+        return None
+    import io
+    text = data.decode("utf-8-sig", errors="replace")
+    lines = [line.rstrip("\r\n") for line in io.StringIO(text, newline="").readlines()]
+    heading = None
+    fence = None
+    prefix = "- #%d " % item_id
+    for number, line in enumerate(lines):
+        stripped = line.strip()
+        if fence is not None:
+            run = re.match(r"^(`{3,}|~{3,})\s*$", stripped)
+            if run and run.group(1)[0] == fence[0] and len(run.group(1)) >= len(fence):
+                fence = None
+            continue
+        run = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+        if run and not (run.group(1)[0] == "`" and "`" in run.group(2)):
+            fence = run.group(1)
+            continue
+        if line.startswith("## "):
+            heading = line[3:].strip()
+            continue
+        if line.startswith(prefix) or line == prefix.rstrip():
+            block = [line]
+            for follower in lines[number + 1:]:
+                if not follower.startswith((" ", "\t")):
+                    break
+                block.append(follower)
+            bucket = "Archived" if filename == ARCHIVE else heading
+            return {"file": filename, "bucket": bucket, "block": "\n".join(block)}
+    return None
+
+
+def read_back(data_by_file, item_id):
+    """The item in STATE.md if it is there, else in the archive."""
+    return read_back_from(data_by_file.get(STATE), STATE, item_id) or read_back_from(
+        data_by_file.get(ARCHIVE), ARCHIVE, item_id
+    )
+
+
+def git_head_files(directory):
+    """(bytes per state file at git HEAD, commit) or (None, reason).
+    Files not in HEAD map to None. Outside git, publishing does not
+    apply."""
+    import subprocess
+    if shutil.which("git") is None:
+        return None, "git not found"
+    def git(*args, text=True):
+        return subprocess.run(["git", "-C", directory] + list(args), capture_output=True, text=text)
+    top = git("rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return None, "not a git repo"
+    head = git("rev-parse", "HEAD")
+    if head.returncode != 0:
+        return {}, "no commits"
+    root = os.path.realpath(top.stdout.strip())
+    files = {}
+    for filename in (STATE, ARCHIVE):
+        relative = os.path.relpath(os.path.realpath(os.path.join(directory, filename)), root).replace(os.sep, "/")
+        shown = git("show", "HEAD:" + relative, text=False)
+        files[filename] = shown.stdout if shown.returncode == 0 else None
+    return files, head.stdout.strip()[:12]
+
+
+def describe_place(found):
+    if found is None:
+        return "in neither file"
+    return "in %s (%s)" % (found["bucket"], found["file"])
+
+
+def receipt_items(receipt):
+    expected = receipt.get("expected")
+    if not isinstance(expected, dict):
+        return {}
+    return {parse_id(key): value for key, value in expected.items() if parse_id(key) is not None}
+
+
+def ledger_for(stamps):
+    """{receipt number: {state: stamp}} from the stamp log."""
+    ledger = {}
+    for stamp in stamps:
+        number, state = stamp.get("receipt"), stamp.get("state")
+        if isinstance(number, int) and state in LEDGER_STATES:
+            ledger.setdefault(number, {}).setdefault(state, stamp)
+    return ledger
+
+
+def cmd_verify(args):
+    """Read every receipt's items back from disk and grade it."""
+    directory = require_root()
+    import hashlib
+    receipts = [entry for entry in read_jsonl(directory, RECEIPTS) if isinstance(entry.get("receipt"), int)]
+    ledger = ledger_for(read_jsonl(directory, STAMPS))
+    current = read_state_bytes(directory)
+    if current.get(STATE) is None:
+        print("verify: no-reading: %s cannot be read" % STATE)
+        return 1
+    latest = {}
+    last_hash = {}
+    for receipt in receipts:
+        for item_id in receipt_items(receipt):
+            latest[item_id] = receipt["receipt"]
+        files = receipt.get("files") if isinstance(receipt.get("files"), dict) else {}
+        for filename, digest in files.items():
+            last_hash[filename] = (receipt["receipt"], digest)
+    git_files, git_note = git_head_files(directory)
+    contradicted = 0
+    counts = {"read-back": 0, "contradicted": 0, "superseded": 0}
+    for receipt in receipts:
+        number = receipt["receipt"]
+        items = receipt_items(receipt)
+        label = "R%d %s" % (number, receipt.get("command", "?"))
+        checkable = {item_id: value for item_id, value in items.items() if latest.get(item_id) == number}
+        if not checkable:
+            counts["superseded"] += 1
+            if args.all:
+                print("%s: superseded by a later receipt for every item it named" % label)
+            continue
+        failures = []
+        for item_id, expected in sorted(checkable.items()):
+            found = read_back(current, item_id)
+            if found != expected:
+                if expected is None:
+                    failures.append("expected #%d gone, found it %s" % (item_id, describe_place(found)))
+                elif found is not None and found["bucket"] == expected.get("bucket"):
+                    failures.append("expected #%d in %s as written, found it changed" % (item_id, expected.get("bucket")))
+                else:
+                    failures.append("expected #%d %s, found it %s" % (item_id, describe_place(expected), describe_place(found)))
+        ids = ", ".join("#%d" % item_id for item_id in sorted(checkable))
+        if failures:
+            contradicted += 1
+            counts["contradicted"] += 1
+            print("%s: contradicted; %s" % (label, "; ".join(failures)))
+            continue
+        counts["read-back"] += 1
+        states = ledger.setdefault(number, {})
+        served_before = "served" in states
+        if not served_before:
+            states["served"] = {"receipt": number, "state": "served", "time": _now_iso(),
+                                "seat": "cli-second-run", "agent": agent_id(), "route": "read-back from disk"}
+            append_jsonl(directory, STAMPS, states["served"])
+        if "published" not in states:
+            if git_files is None:
+                published = "n/a (%s)" % git_note
+            else:
+                def in_head(item_id, expected):
+                    if expected is None:
+                        return read_back(git_files, item_id) is None
+                    return read_back_from(git_files.get(expected["file"]), expected["file"], item_id) == expected
+
+                if git_files and all(in_head(item_id, expected) for item_id, expected in checkable.items()):
+                    states["published"] = {"receipt": number, "state": "published", "time": _now_iso(),
+                                           "seat": "git", "route": "HEAD %s" % git_note}
+                    append_jsonl(directory, STAMPS, states["published"])
+                    published = "yes (HEAD %s)" % git_note
+                else:
+                    published = "no"
+        else:
+            published = "yes (%s)" % states["published"].get("route", "")
+        publish_ok = "published" in states or git_files is None
+        if "verified" not in states and args.owner_approved and served_before and publish_ok:
+            states["verified"] = {"receipt": number, "state": "verified", "time": _now_iso(),
+                                  "seat": "human", "route": "--owner-approved"}
+            append_jsonl(directory, STAMPS, states["verified"])
+        verified = "yes (owner)" if "verified" in states else "no"
+        print("%s: read-back (cli-second-run) %s; served=yes published=%s verified=%s"
+              % (label, ids, published, verified))
+    # A file that changed since the last receipt that wrote it, with
+    # no receipt since: a hand edit, or a write from another machine.
+    unreceipted = []
+    for filename, (number, digest) in sorted(last_hash.items()):
+        data = current.get(filename)
+        if data is not None and hashlib.sha256(data).hexdigest() != digest:
+            unreceipted.append(filename)
+            print("no receipt: %s changed after R%d and no receipt explains it" % (filename, number))
+    if not receipts:
+        print("verify: no receipts yet; writes made before 1.7.0, by hand, or on another machine have none")
+        return 0
+    print(
+        "verify: %d read back, %d contradicted, %d superseded, %d file(s) changed with no receipt"
+        % (counts["read-back"], counts["contradicted"], counts["superseded"], len(unreceipted))
+    )
+    return 1 if contradicted else 0
+
+
+def receipts_with_no_reading(directory):
+    """Receipts that a verify could still read back and none has: the
+    third verification state, commissioned but no reading (71d)."""
+    receipts = [entry for entry in read_jsonl(directory, RECEIPTS) if isinstance(entry.get("receipt"), int)]
+    ledger = ledger_for(read_jsonl(directory, STAMPS))
+    latest = {}
+    for receipt in receipts:
+        for item_id in receipt_items(receipt):
+            latest[item_id] = receipt["receipt"]
+    return [
+        receipt for receipt in receipts
+        if "served" not in ledger.get(receipt["receipt"], {})
+        and any(latest.get(item_id) == receipt["receipt"] for item_id in receipt_items(receipt))
+    ]
+
+
+def command_label(args):
+    item = getattr(args, "item", None)
+    return "%s %s" % (args.command, ("#%s" % item.lstrip("#")) if item else "")
+
+
+def run_recorded(directory, args):
+    """Run a command; if it wrote a state file, leave a receipt."""
+    before = read_state_bytes(directory)
+    del PENDING_WRITES[:]
+    try:
+        return args.func(args)
+    finally:
+        if PENDING_WRITES:
+            record_receipt(directory, command_label(args).strip(), before)
+            del PENDING_WRITES[:]
+
+
 CHECK_RECEIPT = os.path.join(".statecat", "last-check.json")
 
 
@@ -4404,6 +4777,8 @@ def atomic_write_pair(directory, data_by_filename):
     permission bits (umask for a new file), like atomic_write."""
     import tempfile
     staged = []
+    for filename, data in data_by_filename:
+        capture_write(filename, data)
     try:
         for filename, data in data_by_filename:
             target = _write_target(os.path.join(directory, filename))
@@ -4572,7 +4947,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.6.0: one living project state, readable by any agent "
+            "StateCat v1.7.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -4663,6 +5038,12 @@ def build_parser():
     p.add_argument("--owner-approved", action="store_true", help="Required for a parked item")
     p.set_defaults(func=cmd_confidence)
 
+    p = sub.add_parser("verify", help="Read every write's receipt back from disk and grade it")
+    p.add_argument("--owner-approved", dest="owner_approved", action="store_true",
+                   help="The owner confirms receipts an earlier verify already read back")
+    p.add_argument("--all", action="store_true", help="Also list receipts superseded by later ones")
+    p.set_defaults(func=cmd_verify)
+
     p = sub.add_parser("audit", help="List decisions that say nothing about how they could be proved wrong")
     p.add_argument("--unchallengeable", action="store_true", help="The unchallengeable report (the default, and the only one so far)")
     p.add_argument("--all-buckets", dest="all_buckets", action="store_true", help="Audit every bucket, not only Decided")
@@ -4747,18 +5128,18 @@ def main(argv=None):
     if args.command in (
         "add", "move", "update", "recheck", "supersede", "archive", "compact",
         "annotate", "confidence",
-        "show", "status", "search", "check", "diff", "audit",
+        "show", "status", "search", "check", "diff", "audit", "verify",
     ):
         directory = require_root()
         with project_lock(directory):
-            return args.func(args)
+            return run_recorded(directory, args)
     if args.command == "init":
         refusal = init_refusal(os.getcwd())
         if refusal is not None:
             sys.stderr.write(refusal)
             return 1
         with project_lock(os.getcwd()):
-            return args.func(args)
+            return run_recorded(os.getcwd(), args)
     # pointer and hook --install/--uninstall read, edit and replace
     # AGENTS.md / CLAUDE.md / .claude/settings.json, so two of them at
     # once could each read the old file and one would lose the
@@ -4778,7 +5159,7 @@ def main(argv=None):
         directory = find_restore_root()
         if directory is not None:
             with project_lock(directory):
-                return args.func(args)
+                return run_recorded(directory, args)
     return args.func(args)
 
 

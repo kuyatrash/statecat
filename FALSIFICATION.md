@@ -101,3 +101,21 @@ one per line, in any order.
 - Falsifier: tests.test_phase1.Phase1Test.test_s65j_an_undated_entry_carries_no_confidence
 - Fires when: a starred date is trusted as a real one.
 - Mutant: starred-date-trusted
+
+## F14: Verification reads back; a deleted row is never a success
+- Claim: `verify` reads each item back from disk through its own reader, and reports a receipt whose item is gone as contradicted, with exit code 1 (feedback 81, the luna_nixie case).
+- Falsifier: tests.test_phase2.Phase2Test.test_s81_a_deleted_row_is_contradicted_not_congratulated
+- Fires when: verify trusts the receipt instead of reading the item back.
+- Mutant: verify-without-reading
+
+## F15: Ledger states are reached in order, by different seats
+- Claim: a receipt is verified by the owner only after an earlier verify run served it, never in the run that first read it back (feedback 83d, 84b).
+- Falsifier: tests.test_phase2.Phase2Test.test_s83d_states_are_reached_in_order_by_different_seats
+- Fires when: every receipt counts as served before any verify read it.
+- Mutant: served-assumed
+
+## F16: Every write leaves a receipt
+- Claim: every command that writes a state file leaves a receipt whose expected value was captured before the write (feedback 83a).
+- Falsifier: tests.test_phase2.Phase2Test.test_every_write_leaves_a_receipt
+- Fires when: writes are not captured.
+- Mutant: writes-uncaptured
