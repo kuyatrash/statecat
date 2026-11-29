@@ -188,6 +188,16 @@ def _idle_unmarked(sc):
     sc.IDLE_LINE = "  - note: idle"
 
 
+def _tombstones_unwritten(sc):
+    """Removals leave no tombstone."""
+    sc.write_tombstone = lambda *args, **kwargs: None
+
+
+def _references_ignored(sc):
+    """References to an erased item are never checked."""
+    sc.dangling_references = lambda directory, state, archive: []
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -209,6 +219,8 @@ MUTANTS = {
     "unreadable-reads-as-empty": _unreadable_reads_as_empty,
     "history-ignored": _history_ignored,
     "idle-unmarked": _idle_unmarked,
+    "tombstones-unwritten": _tombstones_unwritten,
+    "references-ignored": _references_ignored,
 }
 
 

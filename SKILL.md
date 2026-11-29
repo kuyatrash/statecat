@@ -98,6 +98,15 @@ SessionStart hook to `.claude/settings.json` that runs `show` and
 - Mark a wait `--idle` only when the owner says there is nothing to do
   but wait. Never chase an idle wait.
 
+## Removing things
+
+- Run `check --accept-missing` only when the owner removed an item on
+  purpose, and always pass `--because` with their reason.
+- Close a wait that simply went quiet with `archive ID
+  --ended-by-silence`, so the silence is recorded and signed.
+- A `dangling:` line means an item points at one that is gone. Mention
+  it; do not rewrite the item yourself.
+
 ## IDs, dates, and moves
 
 - Every item has a plain-number ID, for example #12, from a single

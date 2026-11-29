@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.0 — 2026-11-28
+
+Phase 4 of the feedback fix plan: deletion and tombstones (feedback
+85c, 85g, 76b, 77c, 82e, 76k).
+
+- Tombstones in `.statecat/tombstones.jsonl`, with signer, reason,
+  last known text and its source, and the records reached, from
+  `check --accept-missing`, `restore` and the new `archive
+  --ended-by-silence`.
+- `check --accept-missing --because TEXT`; `--strict` refuses an
+  acceptance with no reason. The confidence record forgets an
+  accepted item.
+- `find` reports erased (tombstone) apart from never issued and
+  missing.
+- `check` reports `dangling:` references to IDs in neither file.
+- Falsifiers F20–F21.
+
 ## 1.8.0 — 2026-11-28
 
 Phase 3 of the feedback fix plan: the third state, absence, and

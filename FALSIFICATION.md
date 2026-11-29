@@ -137,3 +137,15 @@ one per line, in any order.
 - Falsifier: tests.test_phase3.Phase3Test.test_s2_idle_wait_is_never_stale_and_not_counted_as_work
 - Fires when: the idle line is not read as idle.
 - Mutant: idle-unmarked
+
+## F20: A removal keeps its diff, signer and reason
+- Claim: accepting a removal writes a tombstone with the item's last known text, where that text came from, who signed it and why (feedback 85g, 85c).
+- Falsifier: tests.test_phase4.Phase4Test.test_s85g_an_accepted_deletion_keeps_its_diff_signer_and_reason
+- Fires when: removals leave no tombstone.
+- Mutant: tombstones-unwritten
+
+## F21: A line whose referent was erased is flagged
+- Claim: `check` reports an item that mentions an #ID found in neither file, with why it is gone (feedback 76k).
+- Falsifier: tests.test_phase4.Phase4Test.test_s76k_a_line_whose_referent_was_erased_is_flagged
+- Fires when: references are never checked.
+- Mutant: references-ignored
