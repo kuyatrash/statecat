@@ -90,6 +90,52 @@ def _json_drops_starred_ids(sc):
     sc.item_to_dict = item_to_dict
 
 
+def _confidence_blind(sc):
+    """StateCat cannot see an item's current or recorded confidence, so
+    every new value looks like a first one."""
+    sc.confidence_of = lambda parsed, item: {"state": "unknown", "value": None, "note": None, "lines": 0}
+    sc.load_confidence_record = lambda directory: {}
+
+
+def _confidence_record_empty(sc):
+    """The record of legitimately set confidences reads as empty."""
+    sc.load_confidence_record = lambda directory: {}
+
+
+def _reads_unlogged(sc):
+    """Reads leave no stamp."""
+    sc.record_read = lambda directory, command, ids: None
+
+
+def _undated_claims_expired(sc):
+    """A claim with no expiry date reads as expired, not unknown."""
+    original = sc._dated_field
+
+    def dated_field(entries, past, current, today):
+        if not entries:
+            return {"state": past, "date": None}
+        return original(entries, past, current, today)
+
+    sc._dated_field = dated_field
+
+
+def _everything_challengeable(sc):
+    """Every item reads as saying how it could be proved wrong."""
+    original = sc.challenge_of
+
+    def challenge_of(parsed, item):
+        data = original(parsed, item)
+        data["unchallengeable"] = False
+        return data
+
+    sc.challenge_of = challenge_of
+
+
+def _starred_date_trusted(sc):
+    """A starred (assigned, age unknown) date is trusted as real."""
+    sc.reliable_date = lambda item: item.item_date is not None and not item.date_invalid
+
+
 MUTANTS = {
     "none": _none,
     "ledger-forgets": _ledger_forgets,
@@ -99,6 +145,12 @@ MUTANTS = {
     "endings-normalized": _endings_normalized,
     "no-snapshot": _no_snapshot,
     "json-drops-starred-ids": _json_drops_starred_ids,
+    "confidence-blind": _confidence_blind,
+    "confidence-record-empty": _confidence_record_empty,
+    "reads-unlogged": _reads_unlogged,
+    "undated-claims-expired": _undated_claims_expired,
+    "everything-challengeable": _everything_challengeable,
+    "starred-date-trusted": _starred_date_trusted,
 }
 
 

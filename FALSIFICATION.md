@@ -65,3 +65,39 @@ one per line, in any order.
 - Falsifier: tests.test_harness.ReadRoutesWalkTest.test_routes_agree_on_built_state
 - Fires when: `show --json` drops the ID of a starred item, so one route disagrees with the file.
 - Mutant: json-drops-starred-ids
+
+## F8: A confidence is never raised without new evidence
+- Claim: `confidence` refuses to raise an item's confidence without `--because`; lowering needs no reason (feedback 85h).
+- Falsifier: tests.test_phase1.Phase1Test.test_s85h_raising_needs_new_evidence_lowering_does_not
+- Fires when: StateCat cannot see the current confidence, so a raise looks like a first value.
+- Mutant: confidence-blind
+
+## F9: A confidence raised by hand is flagged until explained
+- Claim: `check` warns, on every run, when a file shows a higher confidence than StateCat last saw set, until it is lowered or raised with `--because` (feedback 76j).
+- Falsifier: tests.test_phase1.Phase1Test.test_s76j_a_raise_by_hand_is_flagged_until_explained
+- Fires when: the record of legitimately set confidences reads as empty.
+- Mutant: confidence-record-empty
+
+## F10: Reads are stamped and leave STATE.md untouched
+- Claim: `show`, `search` and `audit` append a read stamp to `.statecat/reads.log` and never change STATE.md (feedback 85a, 71a).
+- Falsifier: tests.test_phase1.Phase1Test.test_s85a_reads_leave_state_byte_identical_and_are_logged
+- Fires when: reads leave no stamp.
+- Mutant: reads-unlogged
+
+## F11: Unknown is never expired
+- Claim: a decision with no `valid until` or `checkable until` date reads as unknown, never as valid or expired (feedback 79, 78d).
+- Falsifier: tests.test_phase1.Phase1Test.test_s79_unknown_is_never_expired_or_valid
+- Fires when: a missing date reads as expired.
+- Mutant: undated-claims-expired
+
+## F12: A decision with nothing to check it by is reported
+- Claim: `audit` lists every decision with no because, evidence, not checked, wrong if, or over (feedback 85, 85b).
+- Falsifier: tests.test_phase1.Phase1Test.test_s85b_audit_lists_decisions_with_no_cause_and_nothing_else
+- Fires when: every item reads as challengeable.
+- Mutant: everything-challengeable
+
+## F13: An undated entry carries no confidence
+- Claim: an item with no reliable date (missing, invalid or starred) reports confidence as absent, whatever its line says (feedback 65j).
+- Falsifier: tests.test_phase1.Phase1Test.test_s65j_an_undated_entry_carries_no_confidence
+- Fires when: a starred date is trusted as a real one.
+- Mutant: starred-date-trusted

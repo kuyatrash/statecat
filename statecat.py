@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.5.5: one living project state, readable by any agent in one read.
+"""StateCat v1.6.0: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -78,6 +78,14 @@ Rules implemented here (StateCat scope, revision 5):
 - Files are opened with newline="" on every platform, so untouched
   lines keep their original line endings byte-for-byte. The CLI
   never reformats, re-wraps, or reorders lines it is not changing.
+- 1.6.0: an item may carry indented field lines saying how it
+  could be proved wrong (over, wrong if, evidence, not checked),
+  a confidence, and for a decision a "valid until" and a
+  "checkable until" date. They move with their item. A first
+  confidence needs evidence, a raise needs --because, and an item
+  with no reliable date has none. No date reads as unknown, never
+  expired. show, search and audit stamp reads in
+  .statecat/reads.log and never change STATE.md.
 - One writer at a time in v1. No cloud, no sync, no UI, no
   installer work, no task management beyond the five buckets.
 """
@@ -98,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.5.5"
+VERSION = "1.6.0"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -244,6 +252,111 @@ def recheck_count(state, item):
     return sum(
         1 for index in item.continuation_indices
         if RECHECK_LINE_RE.match(state.lines[index][0])
+    )
+
+
+# --- 1.6.0: what would prove an item wrong ---------------------------
+# Field lines are indented continuation lines under an item, like the
+# `recheck` notes, so they travel with the file and move, archive and
+# compact with their item as one block:
+#
+#   - #12 [2026-10-26] Use local Markdown files, because the owner reads them.
+#     - over: a hosted task manager, because it hides the state
+#     - wrong if: the owner stops reading STATE.md
+#     - evidence: the owner reviewed STATE.md daily in October
+#     - not checked: whether other agents parse it reliably
+#     - confidence: 80% (2026-10-26)
+#     - valid until: 2027-01-01
+#     - checkable until: 2026-12-31
+#
+# Sources: Moltbook feedback sections 85, 85b, 79d (challengeability),
+# 80, 78d, 79 (three kinds of expiry), 85h, 76i, 65j (confidence).
+FIELD_RE = re.compile(
+    r"^\s+- (evidence|not checked|wrong if|over|confidence|valid until|checkable until): (.*?)\s*$"
+)
+CHALLENGE_FIELDS = ("evidence", "not checked", "wrong if", "over")
+BECAUSE_RE = re.compile(r"\bbecause\b", re.IGNORECASE)
+CONFIDENCE_RE = re.compile(r"^([0-9]{1,3})%(?:\s*\((.*)\))?$")
+FIELD_DATE_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})$")
+
+
+def item_fields(parsed, item):
+    """An item's field lines: {label: [(value, line_index), ...]}."""
+    fields = {}
+    for index in item.continuation_indices:
+        match = FIELD_RE.match(parsed.lines[index][0])
+        if match:
+            fields.setdefault(match.group(1), []).append((match.group(2), index))
+    return fields
+
+
+def challenge_of(parsed, item):
+    """What the item records about how it could be proved wrong. An item
+    with none of evidence (a ', because' rationale counts), not
+    checked, wrong if, or over is unchallengeable: accurate or not,
+    nothing in it says how to check it."""
+    fields = item_fields(parsed, item)
+    data = {
+        "because": bool(BECAUSE_RE.search(item.text)),
+        "evidence": [value for value, _index in fields.get("evidence", [])],
+        "not_checked": [value for value, _index in fields.get("not checked", [])],
+        "wrong_if": [value for value, _index in fields.get("wrong if", [])],
+        "over": [value for value, _index in fields.get("over", [])],
+    }
+    data["unchallengeable"] = not any(
+        data[key] for key in ("because", "evidence", "not_checked", "wrong_if", "over")
+    )
+    return data
+
+
+def has_evidence(parsed, item):
+    data = challenge_of(parsed, item)
+    return data["because"] or bool(data["evidence"])
+
+
+def reliable_date(item):
+    """A real, unstarred date. A starred date's age is unknown."""
+    return item.item_date is not None and not item.date_invalid and not item.starred
+
+
+def confidence_of(parsed, item):
+    """{"state": ..., "value": ...}. States: "set"; "unknown" (dated,
+    no confidence line); "absent" (no reliable date: an undated entry
+    carries no confidence at all, whatever its line says); "invalid"
+    (a line that is not N% with N from 0 to 100)."""
+    entries = item_fields(parsed, item).get("confidence", [])
+    if not reliable_date(item):
+        return {"state": "absent", "value": None, "note": None, "lines": len(entries)}
+    if not entries:
+        return {"state": "unknown", "value": None, "note": None, "lines": 0}
+    value_text, _index = entries[-1]
+    match = CONFIDENCE_RE.match(value_text)
+    if match is None or int(match.group(1)) > 100:
+        return {"state": "invalid", "value": None, "note": value_text, "lines": len(entries)}
+    return {"state": "set", "value": int(match.group(1)), "note": match.group(2), "lines": len(entries)}
+
+
+def _dated_field(entries, past, current, today):
+    if not entries:
+        return {"state": "unknown", "date": None}
+    value = entries[-1][0]
+    if not FIELD_DATE_RE.match(value) or not _valid_date(value):
+        return {"state": "invalid", "date": value}
+    return {"state": past if value < today else current, "date": value}
+
+
+def validity_of(parsed, item, today=None):
+    """Two of the three things called expiry, kept apart. "valid until"
+    is the claim's own expiry; "checkable until" is when the evidence
+    behind it stops being checkable. The third, a read-time predicate,
+    is the existing review and stale rules, evaluated at each read and
+    never stored. No date is "unknown", never "valid" and never
+    "expired"."""
+    today = today or today_str()
+    fields = item_fields(parsed, item)
+    return (
+        _dated_field(fields.get("valid until", []), "expired", "valid", today),
+        _dated_field(fields.get("checkable until", []), "past deadline", "checkable", today),
     )
 
 
@@ -853,6 +966,63 @@ def warnings_for(state, archive, directory=None):
                 "now in neither %s nor %s; restore it, or run check "
                 "--accept-missing if it was removed on purpose"
                 % (item_id, STATE, ARCHIVE)
+            )
+    # 1.6.0: confidence and validity. Reports only: never a reason to
+    # block a write, and never a prompt to act on the item.
+    record = load_confidence_record(directory) if directory else {}
+    today_iso = today.isoformat()
+    for item in state.items:
+        label = id_label(item)
+        confidence = confidence_of(state, item)
+        if confidence["lines"] > 1:
+            warnings.append(
+                "warning: %s has %d confidence lines; only the last one counts"
+                % (label, confidence["lines"])
+            )
+        if confidence["state"] == "absent" and confidence["lines"]:
+            warnings.append(
+                "warning: %s has a confidence line but no reliable date; an undated "
+                "entry carries no confidence, so it reads as absent" % label
+            )
+        elif confidence["state"] == "invalid":
+            warnings.append(
+                "warning: %s has a confidence that is not a percent from 0 to 100 (%s)"
+                % (label, confidence["note"])
+            )
+        elif confidence["state"] == "set":
+            if not has_evidence(state, item):
+                warnings.append(
+                    "warning: %s claims %d%% confidence but records no evidence "
+                    "(no because, no evidence line)" % (label, confidence["value"])
+                )
+            known = record.get(item.item_id)
+            if known is not None and confidence["value"] > known:
+                warnings.append(
+                    "warning: %s's confidence rose from %d%% to %d%% with no recorded "
+                    "evidence; lower it, or raise it with: confidence %s %d --because ..."
+                    % (label, known, confidence["value"], label, confidence["value"])
+                )
+        validity, provenance = validity_of(state, item, today_iso)
+        for name, data in (("valid until", validity), ("checkable until", provenance)):
+            if data["state"] == "invalid":
+                warnings.append(
+                    "warning: %s has an invalid %s date %r; it is ignored, so it reads as unknown"
+                    % (label, name, data["date"])
+                )
+            elif data["date"] is not None and item.bucket != "Decided":
+                warnings.append(
+                    "warning: %s in %s has a %s date; only decisions use one"
+                    % (label, item.bucket, name)
+                )
+        if validity["state"] == "expired" and item.bucket == "Decided":
+            warnings.append(
+                "expired: %s in Decided was valid until %s; it may no longer hold "
+                "(not a prompt to act)" % (label, validity["date"])
+            )
+        if provenance["state"] == "past deadline" and item.bucket == "Decided":
+            warnings.append(
+                "unverifiable: %s's evidence was checkable until %s; it can no longer be checked"
+                % (label, provenance["date"])
             )
     return warnings
 
@@ -2901,6 +3071,11 @@ def item_to_dict(item, parsed=None):
         data["review"] = item.review_date
         data["resolves_when"] = item.has_resolves_when
         data["rechecks"] = recheck_count(parsed, item) if parsed is not None else 0
+    if parsed is not None:
+        data["challenge"] = challenge_of(parsed, item)
+        confidence = confidence_of(parsed, item)
+        data["confidence"] = {"state": confidence["state"], "value": confidence["value"]}
+        data["validity"], data["provenance"] = validity_of(parsed, item)
     return data
 
 
@@ -2915,16 +3090,24 @@ def cmd_show(args):
                 sys.stderr.write(unknown_bucket_message(args.bucket))
                 return 1
             buckets = [bucket]
+        reads = last_reads(directory)
+        shown = [item for item in state.items if item.bucket in buckets]
+        listed = {}
+        for item in shown:
+            entry = item_to_dict(item, state)
+            # The previous recorded read, or null: no read through the
+            # CLI on this machine, which is not the same as never read.
+            entry["last_read"] = reads.get(item.item_id)
+            listed.setdefault(item.bucket, []).append(entry)
         data = {
             "project": project_name(state),
             "last_id": state.last_id,
             "last_check": check_receipt_json(directory, state, archive),
-            "buckets": {
-                bucket: [item_to_dict(item, state) for item in state.items if item.bucket == bucket]
-                for bucket in buckets
-            },
+            "reads_recorded": "show, search and audit on this machine; opening STATE.md directly leaves no record",
+            "buckets": {bucket: listed.get(bucket, []) for bucket in buckets},
         }
         print(json.dumps(data, indent=2))
+        record_read(directory, "show --json", [item.item_id for item in shown])
         return 0
     if args.bucket:
         bucket = BUCKET_ALIASES.get(args.bucket.strip().lower())
@@ -2937,9 +3120,11 @@ def cmd_show(args):
             return 1
         for content, ending in state.lines[start:end]:
             sys.stdout.write(content + ending)
+        record_read(directory, "show", [item.item_id for item in state.items if item.bucket == bucket])
     else:
         for content, ending in state.lines:
             sys.stdout.write(content + ending)
+        record_read(directory, "show", [item.item_id for item in state.items])
     return 0
 
 
@@ -2965,6 +3150,12 @@ def cmd_status(args):
         print("Stale waiting items: %d" % len(stale))
     if missing:
         print("Missing item IDs: %d" % len(missing))
+    expired = [warning for warning in warnings if warning.startswith("expired:")]
+    unverifiable = [warning for warning in warnings if warning.startswith("unverifiable:")]
+    if expired:
+        print("Expired claims: %d" % len(expired))
+    if unverifiable:
+        print("Unverifiable claims: %d" % len(unverifiable))
     longest = None
     for item in state.items:
         if item.bucket in WAITING_BUCKETS and item.item_id is not None:
@@ -2975,6 +3166,13 @@ def cmd_status(args):
         print("Longest wait: #%d, %d day%s" % (longest[0], longest[1], "" if longest[1] == 1 else "s"))
     print("Last ID used: #%s" % (state.last_id if state.last_id is not None else "?"))
     print(describe_check_receipt(directory, receipt))
+    if receipt is not None and receipt.get("version") != VERSION:
+        # A schema change invalidates what the old check saw.
+        print("Last check was by StateCat %s, not %s: run check again" % (receipt.get("version"), VERSION))
+    reads = last_reads(directory)
+    unread = [item for item in state.items if item.item_id is not None and item.item_id not in reads]
+    if unread:
+        print("Items with no recorded read: %d" % len(unread))
     try:
         size = os.path.getsize(os.path.join(directory, STATE))
     except OSError:
@@ -3020,6 +3218,7 @@ def cmd_search(args):
         if item.starred:
             item_date += "*"
         print("- %s [%s] (%s) %s" % (item_id, item_date, bucket, text))
+    record_read(directory, "search", [item.item_id for _bucket, item, _text in found])
     return 0
 
 
@@ -3190,12 +3389,17 @@ def cmd_add(args):
             sys.stderr.write("error: item text already ends with a [review ...] date; drop it or drop --review\n")
             return 1
         text = with_review(text, review)
+    extra, confidence = new_item_fields_or_fail(args, bucket)
     new_id = state.next_id(archive, ledger_ids(directory))
     take_snapshot(directory, "pre-write")
     state.set_last_id(new_id)
     line = "- #%d [%s] %s" % (new_id, since or today_str(), text)
-    insert_into_bucket(state, bucket, line)
+    insert_item_block(state, bucket, line, extra)
     atomic_write(os.path.join(directory, STATE), state.lines)
+    if confidence is not None:
+        record = load_confidence_record(directory)
+        record[new_id] = confidence
+        save_confidence_record(directory, record)
     print("added #%d" % new_id)
     return 0
 
@@ -3412,6 +3616,7 @@ def cmd_supersede(args):
     new_text = "%s (supersedes #%d)" % (args.text, item_id)
     if args.because:
         new_text = "%s, because %s" % (new_text, args.because)
+    extra, confidence = new_item_fields_or_fail(args, "Decided")
     take_snapshot(directory, "pre-write")
     # Archive first, then STATE.md, each atomically.
     state, archive = read_state_and_archive(directory)
@@ -3424,8 +3629,12 @@ def cmd_supersede(args):
     state.set_last_id(new_id)
     delete_item_block(state, item)
     new_line = "- #%d [%s] %s" % (new_id, today_str(), new_text)
-    insert_into_bucket(state, "Decided", new_line)
+    insert_item_block(state, "Decided", new_line, extra)
     atomic_write(os.path.join(directory, STATE), state.lines)
+    if confidence is not None:
+        record = load_confidence_record(directory)
+        record[new_id] = confidence
+        save_confidence_record(directory, record)
     print("superseded #%d with #%d" % (item_id, new_id))
     return 0
 
@@ -3528,6 +3737,360 @@ def cmd_archive(args):
     return 0
 
 
+# --- 1.6.0: read stamps, confidence record, and the field commands ---
+
+# Reads are recorded beside the state files, never in them: a read
+# must leave STATE.md byte-identical (feedback 85a, 71a, 74f). Only
+# reads through `show`, `search` and `audit` on this machine are
+# recorded; an agent that opens STATE.md directly leaves no stamp, so
+# "no recorded read" never means "never read".
+READ_LOG = os.path.join(".statecat", "reads.log")
+# The last confidence value StateCat saw set legitimately, per item,
+# on this machine. `check` warns when a file says more than this
+# without a `confidence` command having raised it (feedback 85h, 76j).
+CONFIDENCE_RECORD = os.path.join(".statecat", "confidence.json")
+
+
+def _now_iso():
+    from datetime import datetime
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def reader_id():
+    """Who is reading: STATECAT_READER, else "unknown"."""
+    value = os.environ.get("STATECAT_READER", "").strip()
+    return value[:100] if value else "unknown"
+
+
+def record_read(directory, command, ids):
+    """Append one read to the read log. A log that cannot be written
+    never fails the read."""
+    entry = {
+        "time": _now_iso(),
+        "reader": reader_id(),
+        "command": command,
+        "version": VERSION,
+        "ids": sorted(set(item_id for item_id in ids if item_id is not None)),
+    }
+    path = os.path.join(directory, READ_LOG)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+def last_reads(directory):
+    """{item id: {"time", "reader", "version"}} from the read log,
+    latest read wins. Bad lines are skipped; no log means {}."""
+    result = {}
+    try:
+        with open(os.path.join(directory, READ_LOG), "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+    except OSError:
+        return result
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("time"), str):
+            continue
+        ids = entry.get("ids")
+        if not isinstance(ids, list):
+            continue
+        stamp = {"time": entry["time"], "reader": entry.get("reader"), "version": entry.get("version")}
+        for item_id in ids:
+            if isinstance(item_id, int) and not isinstance(item_id, bool):
+                result[item_id] = stamp
+    return result
+
+
+def load_confidence_record(directory):
+    """{item id: last confidence StateCat saw set legitimately}."""
+    try:
+        with open(os.path.join(directory, CONFIDENCE_RECORD), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    explained = data.get("explained") if isinstance(data, dict) else None
+    if not isinstance(explained, dict):
+        return {}
+    result = {}
+    for key, value in explained.items():
+        item_id = parse_id(key)
+        if item_id is not None and isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100:
+            result[item_id] = value
+    return result
+
+
+def save_confidence_record(directory, record):
+    path = os.path.join(directory, CONFIDENCE_RECORD)
+    data = {"version": VERSION, "explained": {str(key): record[key] for key in sorted(record)}}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+    except OSError as exc:
+        sys.stderr.write(
+            "note: could not update %s (%s)\n" % (CONFIDENCE_RECORD, exc.strerror or exc)
+        )
+
+
+def refresh_confidence_record(directory, state, archive):
+    """At check: record each item's confidence when it is new or has
+    gone down; keep the old value when it went up unexplained, so the
+    warning repeats until the raise is explained or undone."""
+    record = load_confidence_record(directory)
+    present = present_ids(state, archive)
+    updated = {item_id: value for item_id, value in record.items() if item_id in present}
+    for parsed in (state, archive):
+        for item in parsed.items:
+            confidence = confidence_of(parsed, item)
+            if item.item_id is None or confidence["state"] != "set":
+                continue
+            known = updated.get(item.item_id)
+            if known is None or confidence["value"] <= known:
+                updated[item.item_id] = confidence["value"]
+    if updated != record:
+        save_confidence_record(directory, updated)
+
+
+def field_text_or_fail(value, label):
+    reject_newlines(value, "%s text" % label)
+    if not value.strip():
+        sys.stderr.write("error: %s text must not be empty\n" % label)
+        sys.exit(1)
+    return value.strip()
+
+
+def field_date_or_fail(value, flag):
+    raw = (value or "").strip()
+    if not FIELD_DATE_RE.match(raw) or not _valid_date(raw):
+        sys.stderr.write("error: %s must be a date like 2027-01-31 (got %r)\n" % (flag, value))
+        sys.exit(1)
+    return raw
+
+
+def confidence_arg_or_fail(value):
+    raw = (value or "").strip()
+    if raw.endswith("%"):
+        raw = raw[:-1]
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 3 or int(raw) > 100:
+        sys.stderr.write("error: confidence must be a whole percent from 0 to 100, like 80 or 80%% (got %r)\n" % value)
+        sys.exit(1)
+    return int(raw)
+
+
+def challenge_lines_from_args(args, dated):
+    """The evidence / not checked / wrong if / over lines asked for on
+    the command line, as content strings."""
+    suffix = " (%s)" % today_str() if dated else ""
+    lines = []
+    # Reading order: what it was chosen over, what would flip it, what
+    # it rests on, what was left out.
+    for attr, label in (
+        ("over", "over"),
+        ("wrong_if", "wrong if"),
+        ("evidence", "evidence"),
+        ("not_checked", "not checked"),
+    ):
+        for value in getattr(args, attr, None) or []:
+            lines.append("  - %s: %s%s" % (label, field_text_or_fail(value, label), suffix))
+    return lines
+
+
+def validity_args_or_fail(args, bucket):
+    """[(label, date)] for --valid-until / --checkable-until. They date
+    a claim, not a task, so only Decided items take them: StateCat has
+    no due dates."""
+    pairs = []
+    for attr, label, flag in (
+        ("valid_until", "valid until", "--valid-until"),
+        ("checkable_until", "checkable until", "--checkable-until"),
+    ):
+        value = getattr(args, attr, None)
+        if value is not None:
+            pairs.append((label, field_date_or_fail(value, flag)))
+    if pairs and bucket != "Decided":
+        sys.stderr.write(
+            "error: --valid-until and --checkable-until only apply to Decided items; "
+            "they date a claim, not a task (StateCat has no due dates)\n"
+        )
+        sys.exit(1)
+    return pairs
+
+
+def append_lines_to_item(state, item, contents):
+    """Add field lines at the end of an item's block."""
+    insert_at = item.line_index + 1 + len(item.continuation_indices)
+    ending = item.ending or state.dominant_ending()
+    terminate_line_before(state, insert_at, ending)
+    for offset, content in enumerate(contents):
+        state.lines.insert(insert_at + offset, [content, ending])
+
+
+def insert_item_block(state, bucket, line, extra_lines):
+    """Insert an item line and its field lines at the end of a bucket."""
+    if not extra_lines:
+        insert_into_bucket(state, bucket, line)
+        return
+    start, end = state.bucket_range(bucket)
+    if start is None:
+        fail_cleanly("bucket %r not found in %s" % (bucket, STATE))
+    block = [[content, ""] for content in [line] + extra_lines]
+    insert_block_before_heading(state, bucket_insert_index(state, start, end), block)
+
+
+def new_item_fields_or_fail(args, bucket):
+    """Field lines for a new item from add / supersede flags, and its
+    confidence (or None). A confidence needs evidence: a because
+    rationale or an --evidence line."""
+    lines = challenge_lines_from_args(args, dated=False)
+    lines += ["  - %s: %s" % pair for pair in validity_args_or_fail(args, bucket)]
+    confidence = getattr(args, "confidence", None)
+    if confidence is not None:
+        confidence = confidence_arg_or_fail(confidence)
+        if not (getattr(args, "because", None) or getattr(args, "evidence", None)):
+            sys.stderr.write(
+                "error: a confidence needs evidence; add --because or --evidence\n"
+            )
+            sys.exit(1)
+        lines.append("  - confidence: %d%% (%s)" % (confidence, today_str()))
+    return lines, confidence
+
+
+def item_or_fail_for_fields(state, args):
+    item_id = parse_id(args.item)
+    if item_id is None:
+        sys.stderr.write("error: bad item id %r\n" % args.item)
+        sys.exit(1)
+    item = find_item_or_fail(state, item_id)
+    if item.bucket == "Parked" and not args.owner_approved:
+        sys.stderr.write(
+            "error: #%d is Parked; changing a parked item requires --owner-approved.\n" % item_id
+        )
+        sys.exit(1)
+    return item_id, item
+
+
+def cmd_annotate(args):
+    """Add what would prove an item wrong: evidence, not checked, wrong
+    if, over; and, for a decision, when the claim and its evidence
+    stop holding. The item's own line is never changed."""
+    directory = require_root()
+    state, archive = read_state_and_archive(directory)
+    validate_or_fail(state, archive)
+    item_id, item = item_or_fail_for_fields(state, args)
+    added = challenge_lines_from_args(args, dated=True)
+    dated = validity_args_or_fail(args, item.bucket)
+    if not added and not dated:
+        sys.stderr.write(
+            "error: annotate needs at least one of --evidence, --not-checked, --wrong-if, "
+            "--over, --valid-until, --checkable-until\n"
+        )
+        return 1
+    take_snapshot(directory, "pre-write")
+    state, archive = read_state_and_archive(directory)
+    item = find_item_or_fail(state, item_id)
+    fields = item_fields(state, item)
+    for label, value in dated:
+        existing = fields.get(label)
+        if existing:
+            state.lines[existing[-1][1]][0] = "  - %s: %s" % (label, value)
+        else:
+            added.append("  - %s: %s" % (label, value))
+    append_lines_to_item(state, item, added)
+    atomic_write(os.path.join(directory, STATE), state.lines)
+    print("annotated #%d" % item_id)
+    return 0
+
+
+def cmd_confidence(args):
+    """Set an item's confidence. Lowering is always allowed. Setting
+    one needs evidence on the item or --because; raising one needs
+    --because, which is filed as a dated evidence line."""
+    directory = require_root()
+    state, archive = read_state_and_archive(directory)
+    validate_or_fail(state, archive)
+    item_id, item = item_or_fail_for_fields(state, args)
+    value = confidence_arg_or_fail(args.value)
+    because = args.because
+    if because is not None:
+        because = field_text_or_fail(because, "because")
+    if not reliable_date(item):
+        sys.stderr.write(
+            "error: #%d has no reliable date (missing, invalid or starred); an undated "
+            "entry carries no confidence\n" % item_id
+        )
+        return 1
+    current = confidence_of(state, item)
+    base = current["value"] if current["state"] == "set" else None
+    known = load_confidence_record(directory).get(item_id)
+    raised_from = None
+    if base is not None and value > base:
+        raised_from = base
+    elif known is not None and value > known:
+        raised_from = known
+    if base is None and known is None and because is None and not has_evidence(state, item):
+        sys.stderr.write(
+            "error: #%d records no evidence; a confidence needs evidence. Add --because, "
+            "or annotate --evidence first\n" % item_id
+        )
+        return 1
+    if raised_from is not None and because is None:
+        sys.stderr.write(
+            "error: raising #%d's confidence from %d%% to %d%% needs --because: name the "
+            "new evidence\n" % (item_id, raised_from, value)
+        )
+        return 1
+    if base == value and raised_from is None and because is None:
+        print("#%d is already at %d%%; nothing changed" % (item_id, value))
+        return 0
+    note = today_str()
+    if raised_from is not None:
+        note += ", raised from %d%%" % raised_from
+    elif base is not None and value < base:
+        note += ", lowered from %d%%" % base
+    take_snapshot(directory, "pre-write")
+    state, archive = read_state_and_archive(directory)
+    item = find_item_or_fail(state, item_id)
+    line = "  - confidence: %d%% (%s)" % (value, note)
+    existing = item_fields(state, item).get("confidence")
+    added = []
+    if because is not None:
+        added.append("  - evidence: %s (%s)" % (because, today_str()))
+    if existing:
+        state.lines[existing[-1][1]][0] = line
+    else:
+        added.append(line)
+    append_lines_to_item(state, item, added)
+    atomic_write(os.path.join(directory, STATE), state.lines)
+    record = load_confidence_record(directory)
+    record[item_id] = value
+    save_confidence_record(directory, record)
+    print("confidence #%d: %d%% (%s)" % (item_id, value, note))
+    return 0
+
+
+def cmd_audit(args):
+    """List items that say nothing about how they could be proved
+    wrong. Decided items by default: decisions are the claims."""
+    directory = require_root()
+    state, _archive = read_state_and_archive(directory)
+    buckets = BUCKETS if args.all_buckets else ["Decided"]
+    items = [item for item in state.items if item.bucket in buckets]
+    flagged = [item for item in items if challenge_of(state, item)["unchallengeable"]]
+    for item in flagged:
+        print("unchallengeable: %s (%s) %s" % (id_label(item), item.bucket, item.text))
+    print(
+        "audit: %d of %d %s unchallengeable (no because, evidence, not checked, wrong if, or over)"
+        % (len(flagged), len(items), "items" if args.all_buckets else "decisions")
+    )
+    record_read(directory, "audit", [item.item_id for item in flagged])
+    return 0
+
+
 CHECK_RECEIPT = os.path.join(".statecat", "last-check.json")
 
 
@@ -3619,6 +4182,7 @@ def check_receipt_json(directory, state, archive):
     data.pop("seen_ids", None)
     data["files_changed_since"] = bool(receipt_changed_files(directory, receipt))
     data["missing_ids"] = missing_ids(directory, state, archive)
+    data["same_version"] = receipt.get("version") == VERSION
     return data
 
 
@@ -3697,6 +4261,7 @@ def write_check_receipt(directory, problems, warnings, state, archive):
             "note: could not record this check in %s (%s)\n"
             % (CHECK_RECEIPT, exc.strerror or exc)
         )
+    refresh_confidence_record(directory, state, archive)
 
 
 def cmd_check(args):
@@ -3986,11 +4551,28 @@ def cmd_diff(args):
     return 0
 
 
+def add_challenge_arguments(p, validity=True):
+    """The field flags shared by add, supersede and annotate."""
+    p.add_argument("--evidence", action="append", metavar="TEXT",
+                   help="What evidence the item rests on (repeatable)")
+    p.add_argument("--not-checked", dest="not_checked", action="append", metavar="TEXT",
+                   help="What was not checked or was left out (repeatable)")
+    p.add_argument("--wrong-if", dest="wrong_if", action="append", metavar="TEXT",
+                   help="What would show it is wrong (repeatable)")
+    p.add_argument("--over", action="append", metavar="TEXT",
+                   help="The rejected alternative, and why it lost (repeatable)")
+    if validity:
+        p.add_argument("--valid-until", dest="valid_until", metavar="DATE",
+                       help="Decided items: the claim's own expiry, YYYY-MM-DD")
+        p.add_argument("--checkable-until", dest="checkable_until", metavar="DATE",
+                       help="Decided items: when the evidence stops being checkable, YYYY-MM-DD")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.5.5: one living project state, readable by any agent "
+            "StateCat v1.6.0: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -4036,6 +4618,8 @@ def build_parser():
     p.add_argument("--resolves-when", dest="resolves_when", help="Waiting items: what resolves it, appended as ', resolves when ...'")
     p.add_argument("--review", help="Waiting items: when to look again, YYYY-MM-DD or Nd (days from today)")
     p.add_argument("--since", help="Date it happened or the wait began (YYYY-MM-DD, not in the future), when you record it later; the line also says when it was recorded")
+    add_challenge_arguments(p)
+    p.add_argument("--confidence", metavar="PERCENT", help="Confidence, 0-100; needs --because or --evidence")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("move", help="Move an item to another bucket by ID")
@@ -4062,7 +4646,27 @@ def build_parser():
     p.add_argument("item", help="Decided item ID, e.g. 3")
     p.add_argument("text", help="Replacement wording")
     p.add_argument("--because", help="Rationale, appended as ', because ...'")
+    add_challenge_arguments(p)
+    p.add_argument("--confidence", metavar="PERCENT", help="Confidence, 0-100; needs --because or --evidence")
     p.set_defaults(func=cmd_supersede)
+
+    p = sub.add_parser("annotate", help="Add what would prove an item wrong: evidence, not checked, wrong if, over")
+    p.add_argument("item", help="Item ID, e.g. 12")
+    add_challenge_arguments(p)
+    p.add_argument("--owner-approved", action="store_true", help="Required for a parked item")
+    p.set_defaults(func=cmd_annotate)
+
+    p = sub.add_parser("confidence", help="Set an item's confidence; raising it needs --because (new evidence)")
+    p.add_argument("item", help="Item ID, e.g. 12")
+    p.add_argument("value", help="Percent, 0-100, e.g. 80 or 80%%")
+    p.add_argument("--because", help="The new evidence; required to set a first confidence on an item with none, and to raise one")
+    p.add_argument("--owner-approved", action="store_true", help="Required for a parked item")
+    p.set_defaults(func=cmd_confidence)
+
+    p = sub.add_parser("audit", help="List decisions that say nothing about how they could be proved wrong")
+    p.add_argument("--unchallengeable", action="store_true", help="The unchallengeable report (the default, and the only one so far)")
+    p.add_argument("--all-buckets", dest="all_buckets", action="store_true", help="Audit every bucket, not only Decided")
+    p.set_defaults(func=cmd_audit)
 
     p = sub.add_parser("archive", help="Move an item to STATE-ARCHIVE.md by ID")
     p.add_argument("item", help="Item ID, e.g. 12")
@@ -4142,7 +4746,8 @@ def main(argv=None):
     # the files, instead of overwriting them.
     if args.command in (
         "add", "move", "update", "recheck", "supersede", "archive", "compact",
-        "show", "status", "search", "check", "diff",
+        "annotate", "confidence",
+        "show", "status", "search", "check", "diff", "audit",
     ):
         directory = require_root()
         with project_lock(directory):

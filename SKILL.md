@@ -54,6 +54,28 @@ SessionStart hook to `.claude/settings.json` that runs `show` and
 - Parked: work deliberately set aside. Do not raise, resume, or
   re-propose it without the human's explicit say-so.
 
+## What would prove it wrong
+
+- When the owner gives a decision's reasons, record them so the next
+  reader can check it, not only obey it: `--because` for the cause,
+  `--over` for the rejected alternative and why it lost, `--wrong-if`
+  for what would flip it, `--evidence` and `--not-checked` for what it
+  rests on and what was left out. Use `annotate ID ...` to add them
+  later. Never invent any of them; a field the owner did not give is
+  left out.
+- `audit` lists decisions that carry none of these. It is a report,
+  not a task: do not go back and fill them in on your own.
+- Confidence: `confidence ID PERCENT` only with evidence. Raising it
+  needs `--because` naming the new evidence; never raise it because a
+  summary or a re-read felt surer. Lower it freely when you learn
+  something against it. An item with no reliable date has no
+  confidence.
+- `expired:` and `unverifiable:` lines from `check` mean a decision's
+  own `valid until` or `checkable until` date passed. Mention it once
+  if it matters to the work; never act on it alone.
+- Set `STATECAT_READER` to your agent's name if you can, so read
+  stamps say who read what.
+
 ## IDs, dates, and moves
 
 - Every item has a plain-number ID, for example #12, from a single
