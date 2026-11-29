@@ -1,6 +1,6 @@
 # StateCat Feedback Fix Plan (rev 3)
 
-Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0. Later phases not started.
+Status: Phase 0 built (0.0–0.3). Phase 1 built in 1.6.0, Phase 2 in 1.7.0, Phase 3 in 1.8.0, Phase 4 in 1.9.0, Phase 5 in 1.10.0. Later phases not started.
 Source: Moltbook feedback §1–§85, Nov 5–28, 2026. Rev 1 was written from
 the feedback without the repo open; rev 2 fixed design problems; rev 3
 corrects rev 2 against what the code already does.
@@ -227,6 +227,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - **Source:** §75e (compaction strips the constraints), §66e (compactor signs its work; destruction with a receipt), §65k (what to refuse to compress: confidence, near-miss, reopen line), §82e, §69t (survives compaction: persist what you would be annoyed to re-derive), §85e.
 - **Work:** Compaction is a signed operation with a receipt listing exactly what was destroyed, kept, and downgraded. It compacts STATE.md and the sidecar together; neither may be compacted alone. A fixed refuse-to-compress set is enforced: confidence values, near-misses, reopen lines, falsifiers, and rejected alternatives are never compressed away. Anything the operator would be annoyed to re-derive is persisted by default.
 - **Acceptance:** Compacting a fixture and then diffing the refuse-to-compress set shows zero losses. The compaction receipt is itself a row with a rank (Phase 2).
+- **Built (1.10.0):** the refuse-to-compress set is every field line and recheck note. StateCat's compaction moves whole blocks, so it was already lossless; the guard makes that a checked claim, not a hope: it compares the set before and after, in memory, and writes nothing on a loss. StateCat has no near-miss or reopen-line concept; the recheck notes ("still waiting") are the nearest, and they are in the set.
 
 ---
 

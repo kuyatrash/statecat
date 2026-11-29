@@ -173,6 +173,12 @@ when nothing matches it prints "no matches" and exits with code 1.
 with `--dry-run` to preview; it never touches live buckets. A
 hand-added Decided line that has no ID yet is left where it is and
 reported; run `check --fix` to give it one.
+Since 1.10.0, `compact` checks before it writes that every field line
+and recheck note (confidence, over, wrong if, evidence, not checked,
+validity dates, idle, waited, ended by silence, still waiting) is
+still there after the move. If any would be lost it refuses and writes
+nothing. It ends with one line saying what it moved, kept and
+destroyed, and leaves a receipt that `verify` can read back.
 `diff` shows the unified diff between a snapshot and the current
 files, so you can see what changed before restoring.
 

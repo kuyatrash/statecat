@@ -149,3 +149,9 @@ one per line, in any order.
 - Falsifier: tests.test_phase4.Phase4Test.test_s76k_a_line_whose_referent_was_erased_is_flagged
 - Fires when: references are never checked.
 - Mutant: references-ignored
+
+## F22: Compaction never loses a protected line
+- Claim: `compact` keeps every field line and recheck note (confidence, over, wrong if, evidence, not checked, dates, waits), and refuses to write anything if it would lose one (feedback 75e, 65k, 69t).
+- Falsifier: tests.test_phase5.Phase5Test.test_s75e_compaction_loses_nothing_from_the_refuse_to_compress_set
+- Fires when: compaction drops continuation lines and the guard is off.
+- Mutant: compaction-unguarded
