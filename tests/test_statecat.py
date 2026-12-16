@@ -135,7 +135,7 @@ class StateCatTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def init_project(self, name="Test Project"):
-        result = run_cli(self.dir, "init", name)
+        result = run_cli(self.dir, "init", "--counter-ids", name)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
@@ -401,12 +401,12 @@ class StateCatTest(unittest.TestCase):
     # 18. init refuses to overwrite
     def test_init_refuses_overwrite(self):
         self.init_project()
-        result = run_cli(self.dir, "init", "Again")
+        result = run_cli(self.dir, "init", "--counter-ids", "Again")
         self.assertNotEqual(result.returncode, 0)
 
     def test_init_rejects_multiline_project_name(self):
         result = run_cli(
-            self.dir, "init", "My Project\n## Open\n- #999 [2026-11-06] Injected"
+            self.dir, "init", "--counter-ids", "My Project\n## Open\n- #999 [2026-11-06] Injected"
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("control characters", result.stderr)
@@ -415,7 +415,7 @@ class StateCatTest(unittest.TestCase):
 
     def test_init_rejects_carriage_return_and_control_chars(self):
         for bad in ("Bad\rName", "Bad\x01Name", "Bad\x7fName"):
-            result = run_cli(self.dir, "init", bad)
+            result = run_cli(self.dir, "init", "--counter-ids", bad)
             self.assertNotEqual(result.returncode, 0, bad)
             self.assertFalse(os.path.exists(state_path(self.dir)))
 
@@ -488,7 +488,7 @@ class StateCatTest(unittest.TestCase):
         shutil.copy(CLI, self.dir)
         shutil.copy(launcher_src, self.dir)
         result = subprocess.run(
-            [os.path.join(self.dir, "statecat"), "init", "Launcher Project"],
+            [os.path.join(self.dir, "statecat"), "init", "--counter-ids", "Launcher Project"],
             cwd=self.dir, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -514,7 +514,7 @@ class StateCatTest(unittest.TestCase):
         result = run_cli(deep, "show")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("From subfolder", result.stdout)
-        result = run_cli(deep, "init", "Second")
+        result = run_cli(deep, "init", "--counter-ids", "Second")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("parent project root", result.stderr)
 
@@ -873,7 +873,7 @@ class StateCatTest(unittest.TestCase):
 
     # v1.1: init installs the pointer line and gitignores .statecat/.
     def test_init_creates_agents_md_with_pointer_and_gitignore(self):
-        result = run_cli(self.dir, "init", "Pointer Project")
+        result = run_cli(self.dir, "init", "--counter-ids", "Pointer Project")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("created AGENTS.md with pointer", result.stdout)
         self.assertIn("created .gitignore with .statecat/", result.stdout)
@@ -902,7 +902,7 @@ class StateCatTest(unittest.TestCase):
         self.assertIn("Read STATE.md first", read_text(os.path.join(self.dir, "CLAUDE.md")))
 
     def test_init_no_pointer_and_no_gitignore_flags_skip(self):
-        result = run_cli(self.dir, "init", "Bare Project", "--no-pointer", "--no-gitignore")
+        result = run_cli(self.dir, "init", "--counter-ids", "Bare Project", "--no-pointer", "--no-gitignore")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "AGENTS.md")))
         self.assertFalse(os.path.exists(os.path.join(self.dir, ".gitignore")))
@@ -1293,12 +1293,12 @@ class StateCatTest(unittest.TestCase):
                 self.assertIn("ship it ✓", result.stdout.decode("utf-8"), args)
 
     def test_init_blank_name_falls_back_to_folder_name(self):
-        result = run_cli(self.dir, "init", "   ")
+        result = run_cli(self.dir, "init", "--counter-ids", "   ")
         self.assertEqual(result.returncode, 0, result.stderr)
         first = read_text(state_path(self.dir)).splitlines()[0]
         self.assertEqual(first, "# Project: %s" % os.path.basename(os.path.abspath(self.dir)))
         with tempfile.TemporaryDirectory() as padded:
-            self.assertEqual(run_cli(padded, "init", "  Named  ").returncode, 0)
+            self.assertEqual(run_cli(padded, "init", "--counter-ids", "  Named  ").returncode, 0)
             self.assertEqual(read_text(state_path(padded)).splitlines()[0], "# Project: Named")
 
     def test_search_finds_words_on_wrapped_continuation_lines(self):
@@ -1713,7 +1713,7 @@ class StateCatTest(unittest.TestCase):
     def test_version_flag(self):
         result = run_cli(self.dir, "--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(result.stdout.strip().startswith("statecat 1.13.1"))
+        self.assertTrue(result.stdout.strip().startswith("statecat 2.0.0a1"))
 
     def test_packaging_and_ci_files_exist(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "pyproject.toml")))
@@ -1856,10 +1856,10 @@ class StateCatTest(unittest.TestCase):
         result = run_cli(self.dir, "check", "--fix")
         self.assertEqual(result.returncode, 0, result.stderr)
         fixed = read_text(state_path(self.dir))
-        self.assertEqual(fixed.count("Last ID used:"), 1)
-        self.assertIn("Last ID used: #2", fixed)
-        self.assertIn("- #1 ", fixed)
-        self.assertIn("- #2 ", fixed)
+        # v2: a file with no Last ID used line is in random-ID mode, so
+        # --fix gives bare items random IDs and adds no counter line.
+        self.assertEqual(fixed.count("Last ID used:"), 0)
+        self.assertEqual(len(re.findall(r"^- #sc-[0-9a-z]{4,12} ", fixed, re.M)), 2)
 
     def test_archive_items_get_missing_id_and_date_warnings(self):
         self.init_project()
@@ -2922,7 +2922,7 @@ class StateCatTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 procs = [
                     subprocess.Popen(
-                        [sys.executable, CLI, "init", name],
+                        [sys.executable, CLI, "init", "--counter-ids", name],
                         cwd=directory, stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE, text=True,
                     )
@@ -2952,7 +2952,7 @@ class StateCatTest(unittest.TestCase):
         # last atomic write won, losing the other key.
         for _ in range(5):
             with tempfile.TemporaryDirectory() as directory:
-                self.assertEqual(run_cli(directory, "init", "Cfg").returncode, 0)
+                self.assertEqual(run_cli(directory, "init", "--counter-ids", "Cfg").returncode, 0)
                 procs = [
                     subprocess.Popen(
                         [sys.executable, CLI, "config", "set", key, value],
@@ -3004,7 +3004,7 @@ class StateCatTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             directory = os.path.join(base, "My Projects")
             os.makedirs(directory)
-            self.assertEqual(run_cli(directory, "init", "Spacey").returncode, 0)
+            self.assertEqual(run_cli(directory, "init", "--counter-ids", "Spacey").returncode, 0)
             lock_path = os.path.join(directory, ".statecat", "lock")
             os.makedirs(lock_path)
             with open(os.path.join(lock_path, "owner"), "w", encoding="utf-8") as handle:
@@ -3172,7 +3172,7 @@ class StateCatTest(unittest.TestCase):
         # cleanly, before anything is overwritten.
         other = tempfile.TemporaryDirectory()
         try:
-            run_cli(other.name, "init", "Other")
+            run_cli(other.name, "init", "--counter-ids", "Other")
             run_cli(other.name, "add", "Open", "Good item")
             broken = os.path.join(other.name, ".statecat", "backups", "20260101T000000000000")
             os.makedirs(broken)
@@ -3196,11 +3196,17 @@ class StateCatTest(unittest.TestCase):
         text = "\n".join(line for line in text.splitlines() if not line.startswith("> Last ID used:")) + "\n"
         with open(state_path(self.dir), "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
+        # v2: dropping the counter line switches the file to random IDs.
+        # Old numeric IDs stay valid and new items get random ones.
         result = run_cli(self.dir, "check", "--fix")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("fixed Last ID used to #2", result.stdout)
-        self.assertNotIn("nothing to fix", result.stdout)
-        self.assertIn("Last ID used: #2", read_text(state_path(self.dir)))
+        self.assertIn("nothing to fix", result.stdout)
+        self.assertNotIn("Last ID used:", read_text(state_path(self.dir)))
+        result = run_cli(self.dir, "add", "Open", "Three")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"added #sc-[0-9a-z]{4,12}")
+        result = run_cli(self.dir, "move", "1", "Decided")
+        self.assertEqual(result.returncode, 0, result.stderr)
         result = run_cli(self.dir, "check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("clean", result.stdout)
@@ -3383,7 +3389,7 @@ class StateCatTest(unittest.TestCase):
         receipt = self.receipt()
         self.assertEqual(receipt["result"], "clean")
         self.assertEqual(receipt["problems"], 0)
-        self.assertEqual(receipt["version"], "1.13.1")
+        self.assertEqual(receipt["version"], "2.0.0a1")
         self.assertEqual(
             receipt["state_sha256"],
             hashlib.sha256(read_bytes(state_path(self.dir))).hexdigest(),
@@ -3726,7 +3732,7 @@ class StateCatTest(unittest.TestCase):
         original = b"# caf\xe9 build output\r\nnode_modules/\r\n"
         with open(os.path.join(self.dir, ".gitignore"), "wb") as handle:
             handle.write(original)
-        result = run_cli(self.dir, "init", "Latin Project", "--no-pointer")
+        result = run_cli(self.dir, "init", "--counter-ids", "Latin Project", "--no-pointer")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertIn("added .statecat/ to .gitignore", result.stdout)
@@ -3741,7 +3747,7 @@ class StateCatTest(unittest.TestCase):
                     original = ("dist/\n%s\n" % entry).encode("utf-8")
                     with open(os.path.join(folder, ".gitignore"), "wb") as handle:
                         handle.write(original)
-                    result = run_cli(folder, "init", "Anchored", "--no-pointer")
+                    result = run_cli(folder, "init", "--counter-ids", "Anchored", "--no-pointer")
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(".statecat/ already in .gitignore", result.stdout)
                     self.assertEqual(read_bytes(os.path.join(folder, ".gitignore")), original)
@@ -3752,12 +3758,12 @@ class StateCatTest(unittest.TestCase):
         self.init_project()
         sub = os.path.join(self.dir, "sub")
         os.mkdir(sub)
-        result = run_cli(sub, "init", "Inner")
+        result = run_cli(sub, "init", "--counter-ids", "Inner")
         self.assertEqual(result.returncode, 1)
         self.assertIn("already exists in parent project root", result.stderr)
         self.assertEqual(os.listdir(sub), [])
         # Refusing to overwrite an existing project still works.
-        result = run_cli(self.dir, "init", "Again")
+        result = run_cli(self.dir, "init", "--counter-ids", "Again")
         self.assertEqual(result.returncode, 1)
         self.assertIn("refusing to overwrite", result.stderr)
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.0.0a1 — 2026-12-16
+
+First step of StateCat v2: IDs that git branches cannot clash on.
+
+- New projects give items random IDs like `#sc-7f3a` (`sc-` and 4 to
+  12 Crockford base32 characters, case-insensitive) instead of the
+  next number from one counter, so two branches never issue the same
+  ID. STATE.md drops the "Last ID used" line.
+- `init` writes `.gitattributes` with `merge=union` for STATE.md and
+  STATE-ARCHIVE.md, so items added on two branches both survive a
+  merge. `--no-gitignore` skips it.
+- `check` reports leftover merge conflict markers as a structural
+  problem; a duplicate ID now says to keep the newer line.
+- `init --migrate` moves a v1 project to random IDs: renames every
+  item and `#N` mention, removes the counter line, writes an
+  `> ID map:` line per item to STATE-ARCHIVE.md, and carries the
+  ledger, receipts and confidence records over. Old numbers keep
+  working in every command (and `find`) through that map.
+- `init --counter-ids` starts a project with v1 plain numbers. Files
+  that have a "Last ID used" line keep v1 behavior unchanged.
+- Breaking: a file with no "Last ID used" line is now random-ID mode,
+  so `check --fix` no longer re-adds that line.
+
 ## 1.13.1 — 2026-11-28
 
 Phase 9 of the feedback fix plan: security review closure

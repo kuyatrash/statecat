@@ -1,5 +1,5 @@
 # Project: Example Archive
 > Archive for Example. Items here are not part of the one-read load.
-> Last ID used is stored in STATE.md only.
+> Item IDs are random (like #sc-7f3a), so git branches never clash.
 
 ## Archived

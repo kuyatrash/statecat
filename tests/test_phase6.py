@@ -22,7 +22,7 @@ class Phase6Test(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="statecat-phase6-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.as_agent("writer", "init", "Phase Six", "--no-pointer", "--no-gitignore")
+        self.as_agent("writer", "init", "--counter-ids", "Phase Six", "--no-pointer", "--no-gitignore")
 
     def as_agent(self, agent, *args):
         result = run_cli_env(self.dir, {"STATECAT_AGENT": agent}, *args)

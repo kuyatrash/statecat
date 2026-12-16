@@ -36,7 +36,7 @@ class Phase5Test(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="statecat-phase5-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.ok("init", "Phase Five", "--no-pointer", "--no-gitignore")
+        self.ok("init", "--counter-ids", "Phase Five", "--no-pointer", "--no-gitignore")
         self.ok("add", "Decided", "Use files", "--since", "2026-01-02", "--because", "one read",
                 "--over", "a database, because it hides state", "--wrong-if", "two writers collide",
                 "--evidence", "a month of use", "--not-checked", "Windows", "--confidence", "70",

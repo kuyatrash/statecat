@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StateCat v1.13.1: one living project state, readable by any agent in one read.
+"""StateCat v2.0.0a1: one living project state, readable by any agent in one read.
 
 This is a single, dependency-free Python script (Python 3.8+, UTF-8).
 It makes no network calls and sends nothing anywhere. All data stays
@@ -106,7 +106,7 @@ from datetime import date, timedelta
 # most commands (show, search, pointer) need none of the four. shutil
 # stays here: argparse imports it anyway while the parser is built.
 
-VERSION = "1.13.1"
+VERSION = "2.0.0a1"
 
 STATE = "STATE.md"
 ARCHIVE = "STATE-ARCHIVE.md"
@@ -165,12 +165,16 @@ def today_str():
 
 
 def parse_id(text):
-    """Accept '12' or '#12', return int or None."""
+    """Accept '12', '#12', 'sc-7f3a' or '#sc-7f3a'. Returns an int for
+    a counter ID, a lower-case string for a random ID, or None."""
     if text is None:
         return None
     text = text.strip()
     if text.startswith("#"):
         text = text[1:]
+    lowered = text.lower()
+    if RANDOM_ID_RE.fullmatch(lowered):
+        return lowered
     # ASCII digits only: str.isdigit() also accepts characters
     # like '²' that int() rejects, which used to crash the CLI.
     if not (text.isascii() and text.isdigit()):
@@ -190,6 +194,61 @@ def _bounded_id(digits):
     if len(digits) > MAX_ID_DIGITS:
         return None
     return int(digits)
+
+
+# --- 2.0.0: random item IDs ----------------------------------------
+# A counter ("Last ID used + 1") hands out the same number on two git
+# branches, so a merge gets two different items called #1. New items
+# get a random ID instead: "sc-" plus 4 Crockford base32 characters,
+# lengthened only when the short form is already taken. Nothing has
+# to coordinate, so branches, worktrees and parallel agents never
+# clash. Counter IDs (#12) stay valid forever; a file that still has
+# a "> Last ID used:" line keeps handing out counters until
+# `init --migrate` converts it.
+ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"  # no i, l, o, u
+RANDOM_ID_PREFIX = "sc-"
+RANDOM_ID_MIN_LENGTH = 4
+RANDOM_ID_MAX_LENGTH = 12
+RANDOM_ID_RE = re.compile(r"sc-[0-9a-hjkmnp-tv-z]{4,12}")
+# An ID token as it appears after "#" in a file.
+ID_TOKEN = r"(?:[0-9]+|sc-[0-9a-hjkmnp-tv-z]{4,12})"
+
+
+def id_from_token(token):
+    """The ID for a token matched by ID_TOKEN, or None when a counter
+    is too long to be an ID."""
+    if token.startswith(RANDOM_ID_PREFIX):
+        return token
+    return _bounded_id(token)
+
+
+def is_item_id(value):
+    """True for a value read from JSON that is a valid item ID."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= 0
+    return isinstance(value, str) and RANDOM_ID_RE.fullmatch(value) is not None
+
+
+def id_key(item_id):
+    """Sort key that orders counter IDs numerically, then random IDs
+    alphabetically, so a mix of the two never fails to sort."""
+    if isinstance(item_id, int):
+        return (0, item_id, "")
+    return (1, 0, item_id)
+
+
+def new_random_id(used):
+    """A random ID not in `used`. Starts at 4 characters and adds one
+    only after a few clashes, so IDs stay short in small projects."""
+    for length in range(RANDOM_ID_MIN_LENGTH, RANDOM_ID_MAX_LENGTH + 1):
+        for _attempt in range(8):
+            raw = os.urandom(length)
+            candidate = RANDOM_ID_PREFIX + "".join(ID_ALPHABET[byte % 32] for byte in raw)
+            if candidate not in used:
+                return candidate
+    raise RuntimeError("could not find an unused random ID")
 
 
 def _valid_date(text):
@@ -396,9 +455,9 @@ class Item:
         if not body.startswith("- "):
             return
         rest = body[2:]
-        m = re.match(r"#([0-9]+) \[([0-9]{4}-[0-9]{2}-[0-9]{2})(\*)?\] ?(.*)$", rest)
+        m = re.match(r"#(%s) \[([0-9]{4}-[0-9]{2}-[0-9]{2})(\*)?\] ?(.*)$" % ID_TOKEN, rest)
         if m:
-            self.item_id = _bounded_id(m.group(1))
+            self.item_id = id_from_token(m.group(1))
             if self.item_id is None:
                 self.text = rest
                 return
@@ -407,9 +466,9 @@ class Item:
             self.starred = bool(m.group(3))
             self.text = m.group(4)
             return
-        m = re.match(r"#([0-9]+) (.*)$", rest)
+        m = re.match(r"#(%s) (.*)$" % ID_TOKEN, rest)
         if m:
-            self.item_id = _bounded_id(m.group(1))
+            self.item_id = id_from_token(m.group(1))
             if self.item_id is None:
                 self.text = rest
                 return
@@ -428,9 +487,9 @@ class Item:
         """Render this item back to a content line (no ending)."""
         if self.item_id is not None and self.item_date is not None:
             star = "*" if self.starred else ""
-            return "- #%d [%s%s] %s" % (self.item_id, self.item_date, star, self.text)
+            return "- #%s [%s%s] %s" % (self.item_id, self.item_date, star, self.text)
         if self.item_id is not None:
-            return "- #%d %s" % (self.item_id, self.text)
+            return "- #%s %s" % (self.item_id, self.text)
         if self.item_date is not None:
             star = "*" if self.starred else ""
             return "- [%s%s] %s" % (self.item_date, star, self.text)
@@ -568,11 +627,21 @@ class StateFile:
                 return item
         return None
 
+    @property
+    def counter_mode(self):
+        """True for a file that still keeps a "> Last ID used:" line
+        (a v1 file): it keeps handing out #1, #2, ... until
+        `init --migrate`. Every other file gets random IDs."""
+        return self.last_id_index is not None or self.malformed_last_id_index is not None
+
     def next_id(self, other, reserved=()):
-        """Next global ID: Last ID used + 1, skipping any ID in use
-        and any ID in `reserved` (IDs an earlier check saw, which may
-        have been lost from the files since)."""
+        """Next ID. In counter mode: Last ID used + 1, skipping any ID
+        in use and any ID in `reserved` (IDs an earlier check saw,
+        which may have been lost from the files since). Otherwise a
+        random ID that is in neither file nor in `reserved`."""
         used = set(self.all_ids()) | set(other.all_ids()) | set(reserved)
+        if not self.counter_mode:
+            return new_random_id(used)
         candidate = (self.last_id or 0) + 1
         while candidate in used:
             candidate += 1
@@ -585,7 +654,7 @@ class StateFile:
             # that line rather than adding a second one below it.
             self.last_id_index = self.malformed_last_id_index
         if self.last_id_index is not None:
-            content = "> Last ID used: #%d" % value
+            content = "> Last ID used: #%s" % value
             self.lines[self.last_id_index][0] = content
         else:
             # Insert after the About header lines, else at the top.
@@ -596,7 +665,7 @@ class StateFile:
                 elif content.startswith("## "):
                     break
             ending = self.lines[0][1] if self.lines else "\n"
-            self.lines.insert(insert_at, ["> Last ID used: #%d" % value, ending])
+            self.lines.insert(insert_at, ["> Last ID used: #%s" % value, ending])
             # Line indices of later items shift by one, including
             # their continuation lines, which are absolute indices.
             for item in self.items:
@@ -762,6 +831,14 @@ def structural_problems(state, archive):
             "remove the extra line"
             % (index + 1, ARCHIVE)
         )
+    # 2.0.0: a merge that stopped half way leaves conflict markers.
+    for source, parsed in ((STATE, state), (ARCHIVE, archive)):
+        for index, (content, _ending) in enumerate(parsed.lines):
+            if content.startswith(("<<<<<<< ", ">>>>>>> ")) or content in ("<<<<<<<", ">>>>>>>"):
+                problems.append(
+                    "merge conflict marker on line %d of %s; keep both sides' items "
+                    "and delete the marker lines" % (index + 1, source)
+                )
     # Duplicate IDs: within a file, or across both files.
     locations = {}  # id -> list of (file, bucket, text)
     for source, parsed in ((STATE, state), (ARCHIVE, archive)):
@@ -770,7 +847,7 @@ def structural_problems(state, archive):
                 locations.setdefault(item.item_id, []).append(
                     (source, item.bucket, item.text)
                 )
-    for item_id in sorted(locations):
+    for item_id in sorted(locations, key=id_key):
         found = locations[item_id]
         if len(found) > 1:
             in_state = [loc for loc in found if loc[0] == STATE]
@@ -780,21 +857,33 @@ def structural_problems(state, archive):
                 archive_text = in_archive[0][2]
                 if state_text == archive_text:
                     problems.append(
-                        "duplicate ID #%d in %s and %s; "
+                        "duplicate ID #%s in %s and %s; "
                         "the %s copy is the stray, the %s copy is live"
                         % (item_id, STATE, ARCHIVE, ARCHIVE, STATE)
                     )
                 else:
                     problems.append(
-                        "duplicate ID #%d in %s and %s with different wording; "
+                        "duplicate ID #%s in %s and %s with different wording; "
                         "the stray cannot be determined automatically, "
                         "use paired restore" % (item_id, STATE, ARCHIVE)
                     )
             else:
                 problems.append(
-                    "duplicate ID #%d in %s" % (item_id, found[0][0])
+                    "duplicate ID #%s in %s; a merge usually keeps both copies of an "
+                    "item moved or edited on two branches: keep the newer line and "
+                    "delete the other" % (item_id, found[0][0])
                 )
     return problems
+
+
+def highest_counter_id(state, archive):
+    """The highest counter (#12-style) ID in either file, or 0."""
+    highest = 0
+    for parsed in (state, archive):
+        for item_id in parsed.all_ids():
+            if isinstance(item_id, int) and item_id > highest:
+                highest = item_id
+    return highest
 
 
 def item_age_days(item, today=None):
@@ -820,17 +909,11 @@ def warnings_for(state, archive, directory=None):
             "run check --fix to repair it"
             % (state.malformed_last_id_index + 1, STATE)
         )
-    elif state.last_id is None:
-        warnings.append("warning: Last ID used line is missing in %s" % STATE)
-    else:
-        highest = 0
-        for parsed in (state, archive):
-            for item_id in parsed.all_ids():
-                if item_id > highest:
-                    highest = item_id
+    elif state.last_id is not None:
+        highest = highest_counter_id(state, archive)
         if highest > state.last_id:
             warnings.append(
-                "warning: Last ID used #%d is behind the highest ID in use #%d; "
+                "warning: Last ID used #%s is behind the highest ID in use #%s; "
                 "run check --fix to raise it" % (state.last_id, highest)
             )
     for item in state.items:
@@ -973,7 +1056,7 @@ def warnings_for(state, archive, directory=None):
     if directory:
         for item_id in missing_ids(directory, state, archive):
             warnings.append(
-                "missing: #%d was in the state files at an earlier check and is "
+                "missing: #%s was in the state files at an earlier check and is "
                 "now in neither %s nor %s; restore it, or run check "
                 "--accept-missing if it was removed on purpose"
                 % (item_id, STATE, ARCHIVE)
@@ -983,7 +1066,7 @@ def warnings_for(state, archive, directory=None):
     if directory:
         for item_id in ledger_edited_ids(directory):
             warnings.append(
-                "ledger-edited: #%d was seen at an earlier check and left the ID ledger "
+                "ledger-edited: #%s was seen at an earlier check and left the ID ledger "
                 "with no accept record; the ledger was edited" % item_id
             )
     # 1.9.0: a line whose referent is gone from both files (76k).
@@ -2490,13 +2573,19 @@ def reject_control_chars(text, label="project name"):
         sys.exit(1)
 
 
-def template_state(project):
-    return [
+def template_state(project, counter_ids=False):
+    """A new STATE.md. Random IDs unless counter_ids is set: then it
+    keeps the v1 "> Last ID used:" line, which is what makes a file
+    hand out #1, #2, ... (see StateFile.counter_mode)."""
+    header = [
         "# Project: %s" % project,
         "> About: %s project state." % project,
         "> Purpose: Keep the current truth about this project in one file.",
         "> Key paths: STATE.md, STATE-ARCHIVE.md, .statecat/backups/",
-        "> Last ID used: #0",
+    ]
+    if counter_ids:
+        header.append("> Last ID used: #0")
+    return header + [
         "",
         "## Decided",
         "",
@@ -2511,11 +2600,15 @@ def template_state(project):
     ]
 
 
-def template_archive(project):
+ARCHIVE_COUNTER_NOTE = "> Last ID used is stored in STATE.md only."
+ARCHIVE_RANDOM_NOTE = "> Item IDs are random (like #sc-7f3a), so git branches never clash."
+
+
+def template_archive(project, counter_ids=False):
     return [
         "# Project: %s Archive" % project,
         "> Archive for %s. Items here are not part of the one-read load." % project,
-        "> Last ID used is stored in STATE.md only.",
+        ARCHIVE_COUNTER_NOTE if counter_ids else ARCHIVE_RANDOM_NOTE,
         "",
         "## Archived",
         "",
@@ -2754,6 +2847,167 @@ def ensure_gitignore(directory):
         return None
 
 
+GITATTRIBUTES_LINES = (b"/STATE.md merge=union", b"/STATE-ARCHIVE.md merge=union")
+
+
+def ensure_gitattributes(directory):
+    """Mark the state files merge=union in .gitattributes, so two git
+    branches that each add items merge without a conflict: git keeps
+    both sides' lines. Every item is one line with a random ID, so the
+    union is almost always right, and check reports what is not (an
+    ID kept twice). Returns a short message, or None."""
+    path = os.path.join(directory, ".gitattributes")
+    error = _outside_project_error(directory, path)
+    if error:
+        sys.stderr.write("warning: could not update .gitattributes: %s\n" % error)
+        return None
+    try:
+        content = b""
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                content = handle.read()
+        present = set(line.strip() for line in content.splitlines())
+        missing = [line for line in GITATTRIBUTES_LINES if line not in present]
+        if not missing:
+            return "state files already merge=union in .gitattributes"
+        newline = b"\r\n" if b"\r\n" in content else b"\n"
+        with open(path, "ab") as handle:
+            if content and not content.endswith((b"\n", b"\r")):
+                handle.write(newline)
+            for line in missing:
+                handle.write(line + newline)
+        if content:
+            return "added merge=union for the state files to .gitattributes"
+        return "created .gitattributes with merge=union for the state files"
+    except OSError as exc:
+        sys.stderr.write("warning: could not update .gitattributes: %s\n" % exc)
+        return None
+
+
+# init --migrate keeps every old counter ID's new name at the top of
+# the archive, one "> ID map:" line each, so "#4" in an old commit,
+# note or chat still resolves.
+ID_MAP_PREFIX = "> ID map: "
+ID_MAP_RE = re.compile(r"^> ID map: #([0-9]+) -> #(sc-[0-9a-hjkmnp-tv-z]{4,12})\s*$")
+
+
+def legacy_id_map(archive):
+    """{old counter ID: new random ID} from an archive's ID map lines."""
+    mapping = {}
+    for content, _ending in archive.lines:
+        match = ID_MAP_RE.match(content)
+        if match:
+            old = _bounded_id(match.group(1))
+            if old is not None:
+                mapping[old] = match.group(2)
+    return mapping
+
+
+def _rename_references(content, mapping):
+    """Rewrite "#N" mentions of renamed IDs inside one line of item
+    text. v1 already reads any #N in an item as a reference to that
+    item (see dangling_references), so they are renamed with it."""
+    def replace(match):
+        old = _bounded_id(match.group(1))
+        return "#%s" % mapping[old] if old in mapping else match.group(0)
+    return re.sub(r"(?<![0-9A-Za-z_#])#([0-9]{1,%d})\b" % MAX_ID_DIGITS, replace, content)
+
+
+def cmd_migrate(directory):
+    """init --migrate: give every counter ID a random ID, keep the
+    old-to-new map in the archive, drop the Last ID used line, and add
+    the merge=union rule. Snapshots first, like every other writer."""
+    state, archive = read_state_and_archive(directory)
+    problems = structural_problems(state, archive)
+    if problems:
+        for problem in problems:
+            print("problem: %s" % problem)
+        sys.stderr.write("error: fix the structural problems before migrating.\n")
+        return 1
+    old_ids = [item_id for parsed in (state, archive) for item_id in parsed.all_ids() if isinstance(item_id, int)]
+    if not state.counter_mode and not old_ids:
+        print("%s already uses random IDs; nothing to migrate" % STATE)
+        message = ensure_gitattributes(directory)
+        if message:
+            print(message)
+        return 0
+    used = present_ids(state, archive) | ledger_ids(directory)
+    mapping = dict(legacy_id_map(archive))
+    for old in sorted(set(old_ids)):
+        if old not in mapping:
+            mapping[old] = new_random_id(used | set(mapping.values()))
+    take_snapshot(directory, "pre-write")
+    for parsed in (state, archive):
+        for item in parsed.items:
+            if isinstance(item.item_id, int):
+                item.item_id = mapping[item.item_id]
+            item.text = _rename_references(item.text, mapping)
+            parsed.lines[item.line_index][0] = item.render()
+            for index in item.continuation_indices:
+                parsed.lines[index][0] = _rename_references(parsed.lines[index][0], mapping)
+    # Drop every "> Last ID used:" line: without one, the file hands
+    # out random IDs from now on.
+    drop = set(state.duplicate_last_id)
+    for index in (state.last_id_index, state.malformed_last_id_index):
+        if index is not None:
+            drop.add(index)
+    state.lines = [line for index, line in enumerate(state.lines) if index not in drop]
+    # The archive: swap the header note and add the ID map lines
+    # after the "> " header, before the first section.
+    ending = archive.dominant_ending()
+    existing = set(content for content, _ending in archive.lines if ID_MAP_RE.match(content))
+    new_map_lines = [
+        ["%s#%d -> #%s" % (ID_MAP_PREFIX, old, new), ending]
+        for old, new in sorted(mapping.items())
+        if "%s#%d -> #%s" % (ID_MAP_PREFIX, old, new) not in existing
+    ]
+    insert_at = 0
+    for index, (content, _ending) in enumerate(archive.lines):
+        if content == ARCHIVE_COUNTER_NOTE:
+            archive.lines[index][0] = ARCHIVE_RANDOM_NOTE
+        if content.startswith("> "):
+            insert_at = index + 1
+        elif content.startswith("## "):
+            break
+    archive.lines[insert_at:insert_at] = new_map_lines
+    atomic_write_pair(directory, [
+        (STATE, b"".join((content + line_ending).encode("utf-8") for content, line_ending in state.lines)),
+        (ARCHIVE, b"".join((content + line_ending).encode("utf-8") for content, line_ending in archive.lines)),
+    ])
+    # Carry the local ID records over to the new names, so check does
+    # not report every old ID as missing.
+    renamed = {old: new for old, new in mapping.items() if old in set(old_ids)}
+    receipt = read_check_receipt(directory)
+    if receipt is not None and isinstance(receipt.get("seen_ids"), list):
+        receipt["seen_ids"] = sorted(
+            set(renamed.get(value, value) for value in receipt["seen_ids"] if is_item_id(value)),
+            key=id_key,
+        )
+        receipt["last_id"] = None
+        try:
+            atomic_write_bytes(os.path.join(directory, CHECK_RECEIPT), (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
+        except OSError as exc:
+            sys.stderr.write("note: could not update %s (%s)\n" % (CHECK_RECEIPT, exc.strerror or exc))
+    if renamed and os.path.exists(os.path.join(directory, LEDGER_HISTORY)):
+        append_jsonl(directory, LEDGER_HISTORY, {
+            "time": _now_iso(), "event": "accepted", "ids": sorted(renamed), "agent": agent_id(),
+            "because": "renamed to random IDs by init --migrate",
+        })
+        append_jsonl(directory, LEDGER_HISTORY, {"time": _now_iso(), "event": "seen", "ids": sorted(renamed.values())})
+    record = load_confidence_record(directory)
+    if any(key in renamed for key in record):
+        save_confidence_record(directory, {renamed.get(key, key): value for key, value in record.items()})
+    print("migrated %d item ID(s) to random IDs; the old-to-new map is at the top of %s" % (len(renamed), ARCHIVE))
+    if drop:
+        print("removed the Last ID used line from %s" % STATE)
+    message = ensure_gitattributes(directory)
+    if message:
+        print(message)
+    if os.path.exists(os.path.join(directory, RECEIPTS)):
+        print("note: receipts and verifications in .statecat/ still name the old IDs")
+    return 0
+
+
 def init_refusal(directory):
     """Why init must not run in `directory`, as an error line, or None
     when it may. main() asks before taking the lock, because the lock
@@ -2774,6 +3028,8 @@ def init_refusal(directory):
 
 
 def cmd_init(args):
+    if getattr(args, "migrate", False):
+        return cmd_migrate(require_root())
     directory = os.getcwd()
     refusal = init_refusal(directory)
     if refusal is not None:
@@ -2789,8 +3045,9 @@ def cmd_init(args):
     # it is refused before anything is written.
     reject_control_chars(project, "project name")
     ensure_dir(backup_root(directory))
-    atomic_write(state_path, lines_from_contents(template_state(project)))
-    atomic_write(archive_path, lines_from_contents(template_archive(project)))
+    counter_ids = getattr(args, "counter_ids", False)
+    atomic_write(state_path, lines_from_contents(template_state(project, counter_ids)))
+    atomic_write(archive_path, lines_from_contents(template_archive(project, counter_ids)))
     print("created %s" % STATE)
     print("created %s" % ARCHIVE)
     if not getattr(args, "no_pointer", False):
@@ -2803,6 +3060,12 @@ def cmd_init(args):
         message = ensure_gitignore(directory)
         if message:
             print(message)
+        if not counter_ids:
+            # Union merge only suits random IDs: two counter-ID
+            # branches would both keep their own "#1" lines.
+            message = ensure_gitattributes(directory)
+            if message:
+                print(message)
     return 0
 
 
@@ -3221,7 +3484,7 @@ def cmd_status(args):
             if age is not None and (longest is None or age > longest[1]):
                 longest = (item.item_id, age)
     if longest is not None:
-        print("Longest wait: #%d, %d day%s" % (longest[0], longest[1], "" if longest[1] == 1 else "s"))
+        print("Longest wait: #%s, %d day%s" % (longest[0], longest[1], "" if longest[1] == 1 else "s"))
     print("Last ID used: #%s" % (state.last_id if state.last_id is not None else "?"))
     print(describe_check_receipt(directory, receipt))
     if receipt is not None and receipt.get("version") != VERSION:
@@ -3281,7 +3544,7 @@ def cmd_search(args):
         print("no matches for %r" % args.text)
         return 1
     for bucket, item, text in found:
-        item_id = "#%d" % item.item_id if item.item_id is not None else "#?"
+        item_id = "#%s" % item.item_id if item.item_id is not None else "#?"
         item_date = item.item_date or "no date"
         if item.starred:
             item_date += "*"
@@ -3465,23 +3728,42 @@ def cmd_add(args):
         extra.append(IDLE_LINE)
     new_id = state.next_id(archive, ledger_ids(directory))
     take_snapshot(directory, "pre-write")
-    state.set_last_id(new_id)
-    line = "- #%d [%s] %s" % (new_id, since or today_str(), text)
+    if state.counter_mode:
+        state.set_last_id(new_id)
+    line = "- #%s [%s] %s" % (new_id, since or today_str(), text)
     insert_item_block(state, bucket, line, extra)
     atomic_write(os.path.join(directory, STATE), state.lines)
     if confidence is not None:
         record = load_confidence_record(directory)
         record[new_id] = confidence
         save_confidence_record(directory, record)
-    print("added #%d" % new_id)
+    print("added #%s" % new_id)
     return 0
+
+
+def resolve_legacy_item_arg(directory, args):
+    """An old counter ID typed after init --migrate (say `move 3`)
+    follows the archive's ID map, so the command and its messages
+    use the new random ID. find does this itself."""
+    if args.command == "find" or not isinstance(getattr(args, "item", None), str):
+        return
+    item_id = parse_id(args.item)
+    if not isinstance(item_id, int):
+        return
+    state, archive = read_state_and_archive(directory)
+    if state.find(item_id) is not None:
+        return
+    mapped = legacy_id_map(archive).get(item_id)
+    if mapped is not None:
+        sys.stderr.write("note: #%d was renamed #%s by init --migrate\n" % (item_id, mapped))
+        args.item = mapped
 
 
 def find_item_or_fail(state, item_id):
     item = state.find(item_id)
     if item is None:
         sys.stderr.write(
-            "error: no item #%d in %s; run '%s statecat.py show' "
+            "error: no item #%s in %s; run '%s statecat.py show' "
             "to list items\n" % (item_id, STATE, "py" if sys.platform == "win32" else "python3")
         )
         sys.exit(1)
@@ -3531,14 +3813,14 @@ def cmd_move_real(args):
         sys.stderr.write(unknown_bucket_message(args.bucket))
         return 1
     if item.bucket == "Parked" and not args.owner_approved:
-        sys.stderr.write("error: #%d is Parked; moving out of Parked requires --owner-approved.\n" % item_id)
+        sys.stderr.write("error: #%s is Parked; moving out of Parked requires --owner-approved.\n" % item_id)
         return 1
     review, resolves_when = waiting_options_or_fail(args, bucket)
     if item.bucket == bucket:
-        print("#%d is already in %s; nothing changed" % (item_id, bucket))
+        print("#%s is already in %s; nothing changed" % (item_id, bucket))
         return 0
     if resolves_when is not None and item.has_resolves_when:
-        sys.stderr.write("error: #%d already says what resolves it; use update to reword it\n" % item_id)
+        sys.stderr.write("error: #%s already says what resolves it; use update to reword it\n" % item_id)
         return 1
     take_snapshot(directory, "pre-write")
     state, archive = read_state_and_archive(directory)
@@ -3556,9 +3838,9 @@ def cmd_move_real(args):
         new_text = with_review(base, review or old_review)
     _move_impl(directory, state, archive, item, bucket, new_text)
     if dropped:
-        print("moved #%d to %s; dropped review date %s" % (item_id, bucket, dropped))
+        print("moved #%s to %s; dropped review date %s" % (item_id, bucket, dropped))
     else:
-        print("moved #%d to %s" % (item_id, bucket))
+        print("moved #%s to %s" % (item_id, bucket))
     return 0
 
 
@@ -3572,7 +3854,7 @@ def cmd_update(args):
         return 1
     item = find_item_or_fail(state, item_id)
     if item.bucket == "Parked" and not args.owner_approved:
-        sys.stderr.write("error: #%d is Parked; updating a parked item requires --owner-approved.\n" % item_id)
+        sys.stderr.write("error: #%s is Parked; updating a parked item requires --owner-approved.\n" % item_id)
         return 1
     if args.text is None or not args.text.strip():
         sys.stderr.write("error: item text must not be empty\n")
@@ -3597,9 +3879,9 @@ def cmd_update(args):
     state.lines[item.line_index][0] = item.render()
     atomic_write(os.path.join(directory, STATE), state.lines)
     if kept_review:
-        print("updated #%d (kept review date %s)" % (item_id, kept_review))
+        print("updated #%s (kept review date %s)" % (item_id, kept_review))
     else:
-        print("updated #%d" % item_id)
+        print("updated #%s" % item_id)
     return 0
 
 
@@ -3617,7 +3899,7 @@ def cmd_recheck(args):
     item = find_item_or_fail(state, item_id)
     if item.bucket not in WAITING_BUCKETS:
         sys.stderr.write(
-            "error: recheck only applies to waiting items; #%d is in %s\n"
+            "error: recheck only applies to waiting items; #%s is in %s\n"
             % (item_id, item.bucket)
         )
         return 1
@@ -3639,7 +3921,7 @@ def cmd_recheck(args):
     atomic_write(os.path.join(directory, STATE), state.lines)
     rechecks = recheck_count(state, item) + 1
     print(
-        "rechecked #%d, next review %s (deferred %d time%s)"
+        "rechecked #%s, next review %s (deferred %d time%s)"
         % (item_id, review, rechecks, "" if rechecks == 1 else "s")
     )
     return 0
@@ -3677,7 +3959,7 @@ def cmd_supersede(args):
         return 1
     item = find_item_or_fail(state, item_id)
     if item.bucket != "Decided":
-        sys.stderr.write("error: supersede only applies to Decided items; #%d is in %s\n" % (item_id, item.bucket))
+        sys.stderr.write("error: supersede only applies to Decided items; #%s is in %s\n" % (item_id, item.bucket))
         return 1
     if args.text is None or not args.text.strip():
         sys.stderr.write("error: item text must not be empty\n")
@@ -3688,7 +3970,7 @@ def cmd_supersede(args):
     new_id = state.next_id(archive, ledger_ids(directory))
     old_content = item.content
     old_ending = item.ending
-    new_text = "%s (supersedes #%d)" % (args.text, item_id)
+    new_text = "%s (supersedes #%s)" % (args.text, item_id)
     if args.because:
         new_text = "%s, because %s" % (new_text, args.because)
     extra, confidence = new_item_fields_or_fail(args, "Decided")
@@ -3701,16 +3983,17 @@ def cmd_supersede(args):
     atomic_write(os.path.join(directory, ARCHIVE), archive.lines)
     state, archive = read_state_and_archive(directory)
     item = find_item_or_fail(state, item_id)
-    state.set_last_id(new_id)
+    if state.counter_mode:
+        state.set_last_id(new_id)
     delete_item_block(state, item)
-    new_line = "- #%d [%s] %s" % (new_id, today_str(), new_text)
+    new_line = "- #%s [%s] %s" % (new_id, today_str(), new_text)
     insert_item_block(state, "Decided", new_line, extra)
     atomic_write(os.path.join(directory, STATE), state.lines)
     if confidence is not None:
         record = load_confidence_record(directory)
         record[new_id] = confidence
         save_confidence_record(directory, record)
-    print("superseded #%d with #%d" % (item_id, new_id))
+    print("superseded #%s with #%s" % (item_id, new_id))
     return 0
 
 
@@ -3763,7 +4046,7 @@ def cmd_compact(args):
         return 0
     if args.dry_run:
         for item in candidates:
-            print("would archive #%d %s" % (item.item_id, item.text))
+            print("would archive #%s %s" % (item.item_id, item.text))
         if no_id:
             print(NO_ID_COMPACT_NOTE % no_id)
         return 0
@@ -3798,8 +4081,8 @@ def cmd_compact(args):
     atomic_write(os.path.join(directory, STATE), state.lines)
     print("compact: moved %d item(s) to %s, kept %d protected line(s), destroyed 0, downgraded 0 (lossless)"
           % (len(in_order), ARCHIVE, len(protected_after)))
-    for item in sorted(candidates, key=lambda candidate: candidate.item_id):
-        print("archived #%d" % item.item_id)
+    for item in sorted(candidates, key=lambda candidate: id_key(candidate.item_id)):
+        print("archived #%s" % item.item_id)
     if no_id:
         print(NO_ID_COMPACT_NOTE % no_id)
     return 0
@@ -3815,7 +4098,7 @@ def cmd_archive(args):
         return 1
     item = find_item_or_fail(state, item_id)
     if item.bucket == "Parked" and not args.owner_approved:
-        sys.stderr.write("error: #%d is Parked; archiving a parked item requires --owner-approved.\n" % item_id)
+        sys.stderr.write("error: #%s is Parked; archiving a parked item requires --owner-approved.\n" % item_id)
         return 1
     dropped = getattr(args, "dropped", False)
     if dropped and not getattr(args, "because", None):
@@ -3828,7 +4111,7 @@ def cmd_archive(args):
         field_text_or_fail(args.because, "because")
     silence = getattr(args, "ended_by_silence", False)
     if silence and item.bucket not in WAITING_BUCKETS:
-        sys.stderr.write("error: --ended-by-silence only applies to waiting items; #%d is in %s\n" % (item_id, item.bucket))
+        sys.stderr.write("error: --ended-by-silence only applies to waiting items; #%s is in %s\n" % (item_id, item.bucket))
         return 1
     take_snapshot(directory, "pre-write")
     state, archive = read_state_and_archive(directory)
@@ -3857,7 +4140,7 @@ def cmd_archive(args):
     item = find_item_or_fail(state, item_id)
     delete_item_block(state, item)
     atomic_write(os.path.join(directory, STATE), state.lines)
-    print("archived #%d" % item_id)
+    print("archived #%s" % item_id)
     return 0
 
 
@@ -3893,7 +4176,7 @@ def record_read(directory, command, ids):
         "reader": reader_id(),
         "command": command,
         "version": VERSION,
-        "ids": sorted(set(item_id for item_id in ids if item_id is not None)),
+        "ids": sorted(set(item_id for item_id in ids if item_id is not None), key=id_key),
     }
     path = os.path.join(directory, READ_LOG)
     try:
@@ -3925,7 +4208,7 @@ def last_reads(directory):
             continue
         stamp = {"time": entry["time"], "reader": entry.get("reader"), "version": entry.get("version")}
         for item_id in ids:
-            if isinstance(item_id, int) and not isinstance(item_id, bool):
+            if is_item_id(item_id):
                 result[item_id] = stamp
     return result
 
@@ -3950,7 +4233,7 @@ def load_confidence_record(directory):
 
 def save_confidence_record(directory, record):
     path = os.path.join(directory, CONFIDENCE_RECORD)
-    data = {"version": VERSION, "explained": {str(key): record[key] for key in sorted(record)}}
+    data = {"version": VERSION, "explained": {str(key): record[key] for key in sorted(record, key=id_key)}}
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
@@ -4109,7 +4392,7 @@ def item_or_fail_for_fields(state, args):
     item = find_item_or_fail(state, item_id)
     if item.bucket == "Parked" and not args.owner_approved:
         sys.stderr.write(
-            "error: #%d is Parked; changing a parked item requires --owner-approved.\n" % item_id
+            "error: #%s is Parked; changing a parked item requires --owner-approved.\n" % item_id
         )
         sys.exit(1)
     return item_id, item
@@ -4127,7 +4410,7 @@ def cmd_annotate(args):
     dated = validity_args_or_fail(args, item.bucket)
     if getattr(args, "idle", False):
         if item.bucket not in WAITING_BUCKETS:
-            sys.stderr.write("error: --idle only applies to waiting items; #%d is in %s\n" % (item_id, item.bucket))
+            sys.stderr.write("error: --idle only applies to waiting items; #%s is in %s\n" % (item_id, item.bucket))
             return 1
         if not item_fields(state, item).get("idle"):
             added.append(IDLE_LINE)
@@ -4149,7 +4432,7 @@ def cmd_annotate(args):
             added.append("  - %s: %s" % (label, value))
     append_lines_to_item(state, item, added)
     atomic_write(os.path.join(directory, STATE), state.lines)
-    print("annotated #%d" % item_id)
+    print("annotated #%s" % item_id)
     return 0
 
 
@@ -4167,7 +4450,7 @@ def cmd_confidence(args):
         because = field_text_or_fail(because, "because")
     if not reliable_date(item):
         sys.stderr.write(
-            "error: #%d has no reliable date (missing, invalid or starred); an undated "
+            "error: #%s has no reliable date (missing, invalid or starred); an undated "
             "entry carries no confidence\n" % item_id
         )
         return 1
@@ -4181,18 +4464,18 @@ def cmd_confidence(args):
         raised_from = known
     if base is None and known is None and because is None and not has_evidence(state, item):
         sys.stderr.write(
-            "error: #%d records no evidence; a confidence needs evidence. Add --because, "
+            "error: #%s records no evidence; a confidence needs evidence. Add --because, "
             "or annotate --evidence first\n" % item_id
         )
         return 1
     if raised_from is not None and because is None:
         sys.stderr.write(
-            "error: raising #%d's confidence from %d%% to %d%% needs --because: name the "
+            "error: raising #%s's confidence from %d%% to %d%% needs --because: name the "
             "new evidence\n" % (item_id, raised_from, value)
         )
         return 1
     if base == value and raised_from is None and because is None:
-        print("#%d is already at %d%%; nothing changed" % (item_id, value))
+        print("#%s is already at %d%%; nothing changed" % (item_id, value))
         return 0
     note = today_str()
     if raised_from is not None:
@@ -4216,7 +4499,7 @@ def cmd_confidence(args):
     record = load_confidence_record(directory)
     record[item_id] = value
     save_confidence_record(directory, record)
-    print("confidence #%d: %d%% (%s)" % (item_id, value, note))
+    print("confidence #%s: %d%% (%s)" % (item_id, value, note))
     return 0
 
 
@@ -4374,7 +4657,7 @@ def record_receipt(directory, command, before):
     old = locations(*_parse_pair(directory, before))
     new = locations(*_parse_pair(directory, intended))
     expected = {}
-    for item_id in sorted(set(old) | set(new)):
+    for item_id in sorted(set(old) | set(new), key=id_key):
         if old.get(item_id) != new.get(item_id):
             expected[str(item_id)] = new.get(item_id)
     existing = read_jsonl(directory, RECEIPTS)
@@ -4406,7 +4689,7 @@ def read_back_from(data, filename, item_id):
     lines = [line.rstrip("\r\n") for line in io.StringIO(text, newline="").readlines()]
     heading = None
     fence = None
-    prefix = "- #%d " % item_id
+    prefix = "- #%s " % item_id
     for number, line in enumerate(lines):
         stripped = line.strip()
         if fence is not None:
@@ -4522,16 +4805,16 @@ def cmd_verify(args):
                 print("%s: superseded by a later receipt for every item it named" % label)
             continue
         failures = []
-        for item_id, expected in sorted(checkable.items()):
+        for item_id, expected in sorted(checkable.items(), key=lambda pair: id_key(pair[0])):
             found = read_back(current, item_id)
             if found != expected:
                 if expected is None:
-                    failures.append("expected #%d gone, found it %s" % (item_id, describe_place(found)))
+                    failures.append("expected #%s gone, found it %s" % (item_id, describe_place(found)))
                 elif found is not None and found["bucket"] == expected.get("bucket"):
-                    failures.append("expected #%d in %s as written, found it changed" % (item_id, expected.get("bucket")))
+                    failures.append("expected #%s in %s as written, found it changed" % (item_id, expected.get("bucket")))
                 else:
-                    failures.append("expected #%d %s, found it %s" % (item_id, describe_place(expected), describe_place(found)))
-        ids = ", ".join("#%d" % item_id for item_id in sorted(checkable))
+                    failures.append("expected #%s %s, found it %s" % (item_id, describe_place(expected), describe_place(found)))
+        ids = ", ".join("#%s" % item_id for item_id in sorted(checkable, key=id_key))
         if failures:
             contradicted += 1
             counts["contradicted"] += 1
@@ -4659,7 +4942,7 @@ def ledger_history(directory):
         return None, None
     seen, accepted = set(), {}
     for entry in read_jsonl(directory, LEDGER_HISTORY):
-        ids = [item_id for item_id in entry.get("ids") or [] if isinstance(item_id, int) and not isinstance(item_id, bool)]
+        ids = [item_id for item_id in entry.get("ids") or [] if is_item_id(item_id)]
         if entry.get("event") == "seen":
             seen.update(ids)
         elif entry.get("event") == "accepted":
@@ -4674,7 +4957,7 @@ def ledger_edited_ids(directory):
     seen, accepted = ledger_history(directory)
     if seen is None or read_check_receipt(directory) is None:
         return []
-    return sorted(seen - set(accepted) - ledger_ids(directory))
+    return sorted(seen - set(accepted) - ledger_ids(directory), key=id_key)
 
 
 def waited_line(item, today=None):
@@ -4702,6 +4985,15 @@ def find_report(directory, item_id):
     if unreadable:
         return {"id": item_id, "result": "no-reading", "bucket": None, "file": None,
                 "why": "%s cannot be read here" % " and ".join(unreadable)}
+    mapped = legacy_id_map(archive).get(item_id) if isinstance(item_id, int) else None
+    if mapped is not None:
+        for parsed in (state, archive):
+            item = parsed.find(mapped)
+            if item is not None:
+                return {"id": mapped, "result": "found", "bucket": item.bucket,
+                        "file": os.path.basename(parsed.path),
+                        "why": "#%s was renamed #%s by init --migrate" % (item_id, mapped)}
+        item_id = mapped
     seen, accepted = ledger_history(directory)
     tombstone = tombstones_by_id(directory).get(item_id)
     if tombstone is not None:
@@ -4711,8 +5003,8 @@ def find_report(directory, item_id):
         why = "missing: an earlier check saw it and no tombstone explains it"
     elif accepted and item_id in accepted:
         why = "removed on purpose: accepted %s" % accepted[item_id].get("time", "?")
-    elif state.last_id is not None and item_id > state.last_id:
-        why = "never issued: Last ID used is #%d" % state.last_id
+    elif state.last_id is not None and isinstance(item_id, int) and item_id > state.last_id:
+        why = "never issued: Last ID used is #%s" % state.last_id
     else:
         why = "issued, but no check on this machine saw it, so whether it was erased or never written is unknown"
     return {"id": item_id, "result": "not-found", "bucket": None, "file": None, "why": why}
@@ -4758,10 +5050,11 @@ def dangling_references(directory, state, archive):
     found = []
     for item in state.items:
         text = " ".join([item.text] + [state.lines[index][0] for index in item.continuation_indices])
-        for referent in sorted(set(int(number) for number in re.findall(r"#([0-9]{1,%d})\b" % MAX_ID_DIGITS, text))):
+        tokens = re.findall(r"#([0-9]{1,%d}|sc-[0-9a-hjkmnp-tv-z]{4,12})\b" % MAX_ID_DIGITS, text)
+        for referent in sorted(set(id_from_token(token) for token in tokens), key=id_key):
             if referent != item.item_id and referent not in present:
                 why = find_report(directory, referent)["why"]
-                found.append("dangling: %s refers to #%d, which is in neither file (%s)" % (id_label(item), referent, why))
+                found.append("dangling: %s refers to #%s, which is in neither file (%s)" % (id_label(item), referent, why))
     return found
 
 
@@ -4799,7 +5092,7 @@ def tombstones_by_id(directory):
     result = {}
     for entry in read_jsonl(directory, TOMBSTONES):
         item_id = entry.get("id")
-        if isinstance(item_id, int) and not isinstance(item_id, bool):
+        if is_item_id(item_id):
             result[item_id] = entry
     return result
 
@@ -4840,6 +5133,9 @@ def cmd_find(args):
         sys.stderr.write("error: bad item id %r\n" % args.item)
         return 1
     report = find_report(directory, item_id)
+    if report["why"] and report["result"] == "found":
+        sys.stderr.write("note: %s\n" % report["why"])
+    item_id = report["id"]
     report["seat"] = "this machine's files and records"
     if report["result"] == "found":
         state, archive = read_state_and_archive(directory)
@@ -4851,11 +5147,11 @@ def cmd_find(args):
         origin = report["origin"]
         said = ("recorded by %s (R%d)" % (origin["writer"], origin["receipt"]) if origin["kind"] == "recorded"
                 else "testimony: %s" % origin["why"])
-        print("found: #%d in %s (%s); %s" % (item_id, report["bucket"], report["file"], said))
+        print("found: #%s in %s (%s); %s" % (item_id, report["bucket"], report["file"], said))
     elif report["result"] == "not-found":
-        print("not-found: #%d is in neither %s nor %s; %s" % (item_id, STATE, ARCHIVE, report["why"]))
+        print("not-found: #%s is in neither %s nor %s; %s" % (item_id, STATE, ARCHIVE, report["why"]))
     else:
-        print("no-reading: #%d: %s" % (item_id, report["why"]))
+        print("no-reading: #%s: %s" % (item_id, report["why"]))
     if report["result"] == "found":
         record_read(directory, "find", [item_id])
     return {"found": 0, "not-found": 1, "no-reading": 2}[report["result"]]
@@ -4884,7 +5180,7 @@ def cmd_census(args):
     receipt = read_check_receipt(directory)
     expected = ledger_ids(directory)
     present = present_ids(state, archive)
-    missing = sorted(expected - present)
+    missing = sorted(expected - present, key=id_key)
     edited = ledger_edited_ids(directory)
     _seen, accepted = ledger_history(directory)
     when = receipt.get("time") if receipt else None
@@ -4898,14 +5194,14 @@ def cmd_census(args):
         snapshot = snapshot_holding(directory, item_id)
         kind = "missing" if item_id in missing else "ledger-edited"
         if snapshot:
-            absences.append((0, "absence: #%d %s; reader-repairable: restore %s holds it" % (item_id, kind, snapshot)))
+            absences.append((0, "absence: #%s %s; reader-repairable: restore %s holds it" % (item_id, kind, snapshot)))
         else:
-            absences.append((1, "absence: #%d %s; not reader-repairable: no snapshot here holds it" % (item_id, kind)))
+            absences.append((1, "absence: #%s %s; not reader-repairable: no snapshot here holds it" % (item_id, kind)))
     for _rank, line in sorted(absences):
         print(line)
-    for item_id in sorted(accepted or {}):
+    for item_id in sorted(accepted or {}, key=id_key):
         entry = accepted[item_id]
-        print("closed: #%d accepted as removed %s by %s (%s)" % (
+        print("closed: #%s accepted as removed %s by %s (%s)" % (
             item_id, entry.get("time", "?"), entry.get("agent", "?"), entry.get("because") or "no reason given"))
     return 0
 
@@ -5018,15 +5314,12 @@ def ledger_ids(directory):
     seen = receipt.get("seen_ids") if receipt else None
     if not isinstance(seen, list):
         return set()
-    return {
-        value for value in seen
-        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
-    }
+    return {value for value in seen if is_item_id(value)}
 
 
 def missing_ids(directory, state, archive):
     """IDs an earlier check saw that are in neither file now, sorted."""
-    return sorted(ledger_ids(directory) - present_ids(state, archive))
+    return sorted(ledger_ids(directory) - present_ids(state, archive), key=id_key)
 
 
 def accept_missing_ids(directory, state, archive, because=None):
@@ -5050,7 +5343,7 @@ def accept_missing_ids(directory, state, archive, because=None):
                          "ID ledger": "dropped (the ID stays retired: Last ID used is past it)"})
     if os.path.exists(os.path.join(directory, CONFIDENCE_RECORD)):
         save_confidence_record(directory, record)
-    receipt["seen_ids"] = sorted(present_ids(state, archive))
+    receipt["seen_ids"] = sorted(present_ids(state, archive), key=id_key)
     path = os.path.join(directory, CHECK_RECEIPT)
     try:
         atomic_write_bytes(path, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
@@ -5078,7 +5371,7 @@ def write_check_receipt(directory, problems, warnings, state, archive):
     else:
         newly_seen = present_ids(state, archive) - old_seen
     if newly_seen:
-        append_jsonl(directory, LEDGER_HISTORY, {"time": _now_iso(), "event": "seen", "ids": sorted(newly_seen)})
+        append_jsonl(directory, LEDGER_HISTORY, {"time": _now_iso(), "event": "seen", "ids": sorted(newly_seen, key=id_key)})
     data = {
         "time": datetime.now().astimezone().isoformat(timespec="seconds"),
         "result": result,
@@ -5090,7 +5383,7 @@ def write_check_receipt(directory, problems, warnings, state, archive):
         "version": VERSION,
         # Every ID any check has seen: the earlier list plus what is
         # in the files now. It only shrinks through --accept-missing.
-        "seen_ids": sorted(ledger_ids(directory) | present_ids(state, archive)),
+        "seen_ids": sorted(ledger_ids(directory) | present_ids(state, archive), key=id_key),
     }
     path = os.path.join(directory, CHECK_RECEIPT)
     try:
@@ -5117,7 +5410,7 @@ def cmd_check(args):
         if accepted:
             print(
                 "accepted %d missing item ID(s): %s"
-                % (len(accepted), ", ".join("#%d" % item_id for item_id in accepted))
+                % (len(accepted), ", ".join("#%s" % item_id for item_id in accepted))
             )
         else:
             print("no missing item IDs to accept")
@@ -5144,7 +5437,8 @@ def cmd_check(args):
             if item.item_id is None:
                 new_id = state.next_id(archive, ledger_ids(directory))
                 item.item_id = new_id
-                state.set_last_id(new_id)
+                if state.counter_mode:
+                    state.set_last_id(new_id)
                 changed = True
             if item.item_date is None:
                 item.item_date = today
@@ -5154,13 +5448,12 @@ def cmd_check(args):
                 state.lines[item.line_index][0] = item.render()
                 fixed.append(item.item_id)
         # Raise a drifted counter to the highest ID actually in use.
-        highest = 0
-        for parsed in (state, archive):
-            for item_id in parsed.all_ids():
-                if item_id > highest:
-                    highest = item_id
+        # Random-ID files have no counter to fix.
+        highest = highest_counter_id(state, archive)
         counter_fixed = False
-        if state.last_id is None:
+        if not state.counter_mode:
+            pass
+        elif state.last_id is None:
             # The Last ID used line itself is missing: restore it
             # from the highest ID in use (or #0 when there are none),
             # instead of reporting "nothing to fix".
@@ -5173,9 +5466,9 @@ def cmd_check(args):
             take_snapshot(directory, "pre-write")
             atomic_write(os.path.join(directory, STATE), state.lines)
             for fixed_id in fixed:
-                print("fixed #%d" % fixed_id)
+                print("fixed #%s" % fixed_id)
             if counter_fixed:
-                print("fixed Last ID used to #%d" % highest)
+                print("fixed Last ID used to #%s" % highest)
         else:
             print("check: nothing to fix")
         # The receipt describes the files as they are now, after the fix.
@@ -5333,10 +5626,10 @@ def cmd_restore(args):
     # restore takes out of both files gets a tombstone with its text.
     old = locations(*_parse_pair(directory, before))
     new = locations(*_parse_pair(directory, dict(data_by_filename)))
-    for item_id in sorted(set(old) - set(new)):
+    for item_id in sorted(set(old) - set(new), key=id_key):
         write_tombstone(directory, item_id, "restore", "rolled back by restore to %s" % target_name,
                         old[item_id]["block"], "the files just before the restore")
-        print("tombstone: #%d (rolled back; its text is kept in %s)" % (item_id, TOMBSTONES))
+        print("tombstone: #%s (rolled back; its text is kept in %s)" % (item_id, TOMBSTONES))
     # Verify what was restored: a snapshot can itself carry structural
     # problems, and installing it silently would trade one broken
     # state for another.
@@ -5428,7 +5721,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="statecat",
         description=(
-            "StateCat v1.13.1: one living project state, readable by any agent "
+            "StateCat v2.0.0a1: one living project state, readable by any agent "
             "in one read. Local only, plain Markdown, no network calls."
         ),
     )
@@ -5438,7 +5731,9 @@ def build_parser():
     p = sub.add_parser("init", help="Create STATE.md, STATE-ARCHIVE.md, and .statecat/backups/")
     p.add_argument("project", nargs="?", help="Project name for the About header")
     p.add_argument("--no-pointer", action="store_true", help="Do not install the read-first pointer line")
-    p.add_argument("--no-gitignore", action="store_true", help="Do not add .statecat/ to .gitignore")
+    p.add_argument("--no-gitignore", action="store_true", help="Do not edit .gitignore or .gitattributes")
+    p.add_argument("--counter-ids", action="store_true", help="Use #1, #2, ... instead of random IDs (only safe if you never branch)")
+    p.add_argument("--migrate", action="store_true", help="Convert an existing project's #1, #2, ... IDs to random IDs")
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("pointer", help="Print the read-first pointer line, or install/uninstall it")
@@ -5630,6 +5925,11 @@ def main(argv=None):
         "annotate", "confidence",
         "show", "status", "search", "check", "diff", "audit", "verify", "find", "census",
     ):
+        directory = require_root()
+        with project_lock(directory):
+            resolve_legacy_item_arg(directory, args)
+            return run_recorded(directory, args)
+    if args.command == "init" and getattr(args, "migrate", False):
         directory = require_root()
         with project_lock(directory):
             return run_recorded(directory, args)

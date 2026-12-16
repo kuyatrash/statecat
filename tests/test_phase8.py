@@ -22,7 +22,7 @@ class Phase8Test(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="statecat-phase8-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.ok("init", "Phase Eight", "--no-pointer", "--no-gitignore")
+        self.ok("init", "--counter-ids", "Phase Eight", "--no-pointer", "--no-gitignore")
 
     def ok(self, *args):
         result = run_cli(self.dir, *args)
