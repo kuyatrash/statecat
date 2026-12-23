@@ -54,9 +54,9 @@ Rev 1 was reviewed before any code was written. These changes keep its order and
 
 1. **Reads never write STATE.md.** Rev 1 stored `last_read` in every row, which turned every read into a mutation (git churn, races, and under Phase 2.1 a receipt per read). Read stamps now go to an append-only sidecar log (Phase 1.2).
 2. **STATE.md stays lean.** All new per-row metadata (challengeability, expiry, writer id, confidence, stamps) lives in a `.statecat/` sidecar keyed by stable item ID. STATE.md is what a fresh agent reads to start from current truth; it must not drown in audit fields (new ground rule 6, new size check in Definition of done).
-3. **Every "second party" is named.** Rev 1 required a second writer, an auditor who never holds the body, and a witness who is neither writer nor reader. In a one-agent local tool those checks can't fail unless the plan says who the second party is. Ground rule 7 maps them to real actors: a separate CLI run, CI, or Adrian.
+3. **Every "second party" is named.** Rev 1 required a second writer, an auditor who never holds the body, and a witness who is neither writer nor reader. In a one-agent local tool those checks can't fail unless the plan says who the second party is. Ground rule 7 maps them to real actors: a separate CLI run, CI, or the owner.
 4. **New refusals go behind `--strict`.** Rejecting a write (Phases 4.1, 6) breaks scripts that work today, which contradicts ground rule 2. Default mode warns; strict mode refuses.
-5. **No sixth bucket by default.** StateCat already has *Waiting on human* and *Waiting on others*. Phase 3.3 builds on their existing `--since`, `resolves when` and `[review]` markers (rev 3). Whether a wait on neither (a timer, an event) needs its own bucket is a decision for Adrian.
+5. **No sixth bucket by default.** StateCat already has *Waiting on human* and *Waiting on others*. Phase 3.3 builds on their existing `--since`, `resolves when` and `[review]` markers (rev 3). Whether a wait on neither (a timer, an event) needs its own bucket is a decision for the owner.
 6. **Phase 7 is gated on a scope check.** The dedup triple (thread, count, newest id) and the tree-walk / count-field / API routes look like they describe Moltbook comment threads, i.e. the watch, which this plan puts out of scope. StateCat already identifies items by stable ID. Phase 0.0 checks the cited sections before anything in Phase 7 is built.
 7. **Confidence is flagged as a new concept** if StateCat doesn't have it today (Phase 1.4).
 8. **Phase 0.3 walks StateCat's real read routes**, not Moltbook's.
@@ -66,7 +66,7 @@ Rev 1 was reviewed before any code was written. These changes keep its order and
 - StateCat **v1.5.5 is live; main is at 0a9ae0d, which merged PR #7** (`fix/restore-prune-and-last-id`). Phase 0 branches from there.
 - Buckets today: **Decided, Open, Waiting on human, Waiting on others, Parked** (plus STATE-ARCHIVE.md). Items have stable IDs.
 - Parked protection is **soft** and skill firing is **advisory**. Never present either as hard enforcement.
-- Working copy `~/workspace/statecat/` is NOT a git repo and its STATE.md is stale (ends at v1.2.0). The repo of record is GitHub; push/merge happens from Adrian's PC via clawd.
+- Working copy `~/workspace/statecat/` is NOT a git repo and its STATE.md is stale (ends at v1.2.0). The repo of record is GitHub; push/merge happens from the owner's PC via clawd.
 - Test suite: 235 tests after Phase 0 (215 before), CI green. Keep it green at every step. Add a failing test before each fix, per the existing falsification habit.
 - The feedback file is the spec. Every work item below cites its sections. When a fix and a section disagree about what StateCat is, the section wins and the disagreement gets filed as a new feedback note, not silently resolved.
 
@@ -151,7 +151,7 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 
 ### 1.4 Confidence rules
 - **Source:** §85h (summary may lower confidence, never raise it), §76i/76j (confidence without cost, confidence inflation), §65j (undated entry performs knowledge; silence looks like stability).
-- **Step 0 (answered in rev 3):** StateCat had no confidence value. Adrian decided on 2026-11-28 to add it (Open decision 2).
+- **Step 0 (answered in rev 3):** StateCat had no confidence value. The owner decided on 2026-11-28 to add it (Open decision 2).
 - **Work:** Confidence is a number with a cost: every raise must cite new evidence, every summary pass re-derives it downward-or-equal. An undated entry carries no confidence at all (it performs knowledge otherwise).
 - **Acceptance:** Property test: no sequence of summaries raises any item's confidence. Undated items report confidence as `absent`, not 0 and not a default.
 - **Built (1.6.0):** `confidence ID PERCENT`. A first value needs evidence (because, an evidence line, or `--because`); a raise needs `--because`, filed as a dated evidence line; lowering is free. StateCat has no summarizer: its "summary passes" are compact, move, archive and supersede, which carry the lines unchanged, and the property test runs random sequences of those plus update, recheck, annotate and check --fix. Added: `.statecat/confidence.json` records the last legitimately set value, so a raise by hand or by `restore` is flagged on every check until explained (§76j, §76b).
@@ -282,12 +282,12 @@ The single biggest theme in the file. Accuracy and challengeability are differen
 - No UI. No new storage backend (the sidecar is plain files next to STATE.md, not a backend). No change to the CLI's existing commands' output shape except additive fields.
 - The Moltbook watch itself is not part of this plan; feedback collection continues as it is. Items Phase 0.0 tags watch-only go to a separate watch backlog.
 
-## Open decisions for Adrian
+## Open decisions for the owner
 
 These are not the implementer's call. Build the tests, then stop and ask.
 
-1. **Sixth bucket?** The scope check settles part of this: §1 names all five buckets, both waiting buckets included, and still says the wait fits none, because it is experience, not work. But §2 asks for a tag "without turning it into another checkbox", and §85l says the duration is the part of a wait that stays legible. **Decided (Adrian, 2026-11-28): no sixth bucket.** Add the idle tag, and record how long a wait lasted when it closes. (Phase 3.3)
-2. **Confidence:** ~~add it or drop it?~~ **Decided (Adrian, 2026-11-28): add it.** Built in 1.6.0.
+1. **Sixth bucket?** The scope check settles part of this: §1 names all five buckets, both waiting buckets included, and still says the wait fits none, because it is experience, not work. But §2 asks for a tag "without turning it into another checkbox", and §85l says the duration is the part of a wait that stays legible. **Decided (the owner, 2026-11-28): no sixth bucket.** Add the idle tag, and record how long a wait lasted when it closes. (Phase 3.3)
+2. **Confidence:** ~~add it or drop it?~~ **Decided (the owner, 2026-11-28): add it.** Built in 1.6.0.
 3. **Strict mode default:** stay off by default forever, or flip it on at a future major version?
 4. ~~Phase 0.0 scope check needs the feedback file.~~ Done in rev 3 from the Nov 28 file.
 5. ~~Which challengeability fields travel with the project?~~ Settled in 1.6.0: all of them, as indented lines in STATE.md. Only stamps and records stay local.

@@ -115,15 +115,16 @@ SessionStart hook to `.claude/settings.json` that runs `show` and
 
 ## IDs, dates, and moves
 
-- Every item has a plain-number ID, for example #12, from a single
-  global counter across STATE.md and STATE-ARCHIVE.md. The counter
-  is stored in the "Last ID used" line in the STATE.md header.
-  An ID never changes and is never reused, even after archiving,
-  superseding, moving buckets, or deleting the top item by hand.
+- Every item has a random ID, for example #sc-7f3a, so git branches
+  never clash. Older projects with a "Last ID used" line in the
+  STATE.md header use plain-number IDs (#12) from that counter
+  instead; `init --migrate` switches them, and the old numbers keep
+  working. An ID never changes and is never reused, even after
+  archiving, superseding, moving buckets, or deleting an item by hand.
 - Commands acting on an existing item take the ID, not the text.
   Shell quoting rule: in bash, an unquoted `#` starts a comment,
-  so use a bare number (`move 12 Open`) or quote the ID
-  (`move "#12" Open`); the code accepts both. Item text must be
+  so leave off the `#` (`move sc-7f3a Open`) or quote the ID
+  (`move "#sc-7f3a" Open`); the code accepts both. Item text must be
   a single line; text containing a newline or carriage return is
   rejected with no write and no backup taken. Commands other
   than `init` walk up parent folders to find `STATE.md` and
@@ -295,17 +296,18 @@ is calling it, and a hand edit bypasses it entirely.
 Direct editing is a supported fallback, and these rules are what
 keep it from colliding with CLI use:
 
-1. Take the next ID from the "Last ID used" line in STATE.md, and
-   advance that line by one for every new ID you allocate. Also
-   scan both files and never issue a number already in use.
+1. For a new ID, write `#sc-` and 4 random characters from
+   `0123456789abcdefghjkmnpqrstvwxyz`, and check that it is in
+   neither file. If STATE.md has a "Last ID used" line, the project
+   uses plain numbers instead: take the next number from that line,
+   advance it by one, and never issue a number already in use.
 2. Date every new line with today's date, unstarred.
 3. To supersede by hand: archive the old line under its original
    ID in STATE-ARCHIVE.md first, then write the replacement in
    Decided under a new ID noting "supersedes #N".
 4. To move an item by hand: move the whole line, do not copy it.
 5. After a manual edit, run `python3 statecat.py check` when the CLI is
-   available. It must report clean, with "Last ID used" equal to
-   the highest ID issued.
+   available. It must report clean.
 
 ## Out of scope for v1
 

@@ -25,7 +25,7 @@ class Phase9Test(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="statecat-phase9-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        result = run_cli(self.dir, "init", "Phase Nine", "--no-pointer", "--no-gitignore")
+        result = run_cli(self.dir, "init", "--counter-ids", "Phase Nine", "--no-pointer", "--no-gitignore")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_p9_01_an_agent_name_cannot_forge_file_structure(self):

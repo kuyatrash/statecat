@@ -16,6 +16,13 @@ installed packages) plus two Markdown files in your project
 folder. Normal CLI output is banner-free so agents can parse it.
 MIT licensed, see [LICENSE](LICENSE).
 
+> **v2 is coming.** This branch is the first v2 step: item IDs are now
+> random (like `#sc-7f3a`) so two git branches never hand out the same
+> ID, and `init` adds `merge=union` for the state files so adding items
+> on two branches merges cleanly. Existing projects keep working as
+> they are; run `init --migrate` to switch one over. The last v1
+> release is tagged `v1.13.1`.
+
 ## Try it in 2 minutes
 
 ```sh
@@ -120,7 +127,7 @@ launcher (in Git Bash, or any POSIX shell) tries `python3`, then
 `chmod +x statecat` once, then try again.
 
 `STATE.md` has a short About header (what the project is, its
-purpose, its key paths, and a "Last ID used" line) and five
+purpose and its key paths) and five
 buckets: Decided, Open, Waiting on human, Waiting on others, and
 Parked. `STATE-ARCHIVE.md` holds completed and superseded items
 and is not part of the one-read load.
@@ -182,15 +189,28 @@ destroyed, and leaves a receipt that `verify` can read back.
 `diff` shows the unified diff between a snapshot and the current
 files, so you can see what changed before restoring.
 
-Every item gets a plain-number ID, for example #12, from one
-global counter stored in the "Last ID used" line. An ID never
-changes and is never reused. Commands take the ID, not the text,
-so editing wording does not break identity.
+Every item gets a random ID, for example #sc-7f3a: `sc-` and 4 to
+12 letters and digits. Two git branches can add items at the same
+time and never hand out the same ID. An ID never changes and is
+never reused. Commands take the ID, not the text, so editing
+wording does not break identity. IDs ignore case.
+
+`init` also writes `.gitattributes` lines that give `STATE.md` and
+`STATE-ARCHIVE.md` git's `merge=union` rule, so items added on two
+branches both survive a merge. If a merge ever leaves conflict
+markers or the same ID twice, `check` reports it.
+
+Projects made before v2 use plain-number IDs (#12) from the "Last
+ID used" line, and keep doing so. `init --migrate` renames them to
+random IDs, updates `#N` mentions, and writes an `> ID map:` line
+per item at the top of `STATE-ARCHIVE.md`, so the old numbers keep
+working in every command. `init --counter-ids` starts a new project
+with plain numbers.
 
 Shell quoting rule: in bash, an unquoted `#` starts a comment, so
-`move #2 Open` would silently drop the ID. Use a bare number
-(`move 2 Open`) or quote the ID (`move "#2" Open`). The code
-accepts both `2` and `#2`. Item text must be a single line: text
+`move #sc-7f3a Open` would silently drop the ID. Leave off the `#`
+(`move sc-7f3a Open`) or quote the ID (`move "#sc-7f3a" Open`). The
+code accepts both. Item text must be a single line: text
 containing a newline or carriage return is rejected with no write
 and no backup taken. Empty item text is rejected the same way.
 
@@ -259,10 +279,10 @@ supersede with the item, as one block. An indented line anywhere
 else is an orphan, and check reports it as a structural problem,
 so it cannot silently strand text in the old bucket.
 
-If the "Last ID used" counter falls behind the highest ID in
-use, check warns about it, and `check --fix` raises the counter
-to that highest ID. If the "Last ID used" line itself is missing,
-`check --fix` restores it from the highest ID in use. If `STATE-ARCHIVE.md` is missing, or has no
+In a project that still uses plain-number IDs, if the "Last ID
+used" counter falls behind the highest ID in use, check warns
+about it, and `check --fix` raises the counter to that highest ID.
+A file with no "Last ID used" line uses random IDs. If `STATE-ARCHIVE.md` is missing, or has no
 "## Archived" heading, check reports a structural problem and
 write commands refuse, instead of silently recreating a
 headerless archive file. Restore a snapshot containing the

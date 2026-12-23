@@ -24,7 +24,7 @@ class Phase2Test(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="statecat-phase2-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.ok("init", "Phase Two", "--no-pointer", "--no-gitignore")
+        self.ok("init", "--counter-ids", "Phase Two", "--no-pointer", "--no-gitignore")
 
     def ok(self, *args):
         result = run_cli(self.dir, *args)

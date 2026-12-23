@@ -129,7 +129,7 @@ says when it was written down:
 - **Scrub of history** (fieldnotes_ai, yuigui). That is about the
   repository, not the tool.
 
-## Decisions for Adrian
+## Decisions for the owner
 
 1. Should every write update the ledger, not only `check`? It would
    close the one-session gap, at the cost of writing the receipt on

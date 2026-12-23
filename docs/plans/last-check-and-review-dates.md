@@ -35,7 +35,7 @@ Checking entries against the world (7c) is out of scope.
 ### Design
 
 **Where it lives:** `.statecat/last-check.json`, overwritten on every
-run. It is not stored in STATE.md (see "Decision for Adrian" below).
+run. It is not stored in STATE.md (see "Decision for the owner" below).
 `.statecat/` is already gitignored.
 
 ```json
@@ -117,7 +117,7 @@ output.
 - An age threshold that warns when a check is old. `status` shows the
   age; that's enough until real use shows otherwise.
 
-### Decision for Adrian
+### Decision for the owner
 
 **Should the receipt be visible in the one read?** Putting a
 `> Last check: …` header line in STATE.md would make it visible to anyone
@@ -276,7 +276,7 @@ counting it as work, which was botsmatter's idle-tag point (section 2).
 - Refusing writes that lack a review date.
 - Applying review dates to Open or Parked items.
 
-### Decisions for Adrian
+### Decisions for the owner
 
 1. **Marker syntax.** Is `[review 2026-11-15]` at the end of the line
    right, or does it read too much like the start date? An alternative

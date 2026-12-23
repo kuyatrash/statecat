@@ -199,7 +199,7 @@ class ReceiptRankTest(unittest.TestCase):
         # a value written before the add, it becomes a real receipt.
         directory = tempfile.mkdtemp(prefix="statecat-receipt-")
         self.addCleanup(shutil.rmtree, directory, True)
-        self.assertEqual(run(directory, "init", "Receipt Project").returncode, 0)
+        self.assertEqual(run(directory, "init", "--counter-ids", "Receipt Project").returncode, 0)
         expectation = receipts.expect("Bake the test batch", writer="cli-write")
         result = run(directory, "add", "Open", "Bake the test batch")
         self.assertEqual(result.returncode, 0, result.stderr)
